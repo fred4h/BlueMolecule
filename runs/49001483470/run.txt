@@ -1,0 +1,8 @@
+run 49001483470
+commit 2ce8a0d07d205730de9142c4c6cd4cce2b7e6d55
+branch claude/2.6.4-bug-fixes
+build result success
+url https://github.com/fred4h/BlueMolecule/actions/runs/49001483470
+report-linux: exit=0 seconds=17 peak=1097MB
+report-macos: exit=0 seconds=24 peak=913MB
+report-windows: exit=0 seconds=17 peak=618MB
