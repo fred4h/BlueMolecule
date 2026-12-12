@@ -745,7 +745,11 @@
       }
       case X_COMMENT:
         this.cur.comment = own(line);
-        if (this.cur.na > 0) this.state = X_ROWS; else this.endFrame();
+        if (this.cur.na > 0) this.state = X_ROWS;
+        else if (this.cur.na === 0) {   // a block without atoms is not a step: passed on for the reader to skip (with its warning)
+          this.nFrames--; this.tail.push(this.cur.count, this.cur.comment);
+          this.cur = null; this.state = X_COUNT;
+        } else this.endFrame();   // a negative count: the reader stops there
         return;
     }
     // atom rows "El x y z ..." (the reader converts the element, with its warnings for unknown symbols)

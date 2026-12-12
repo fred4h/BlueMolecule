@@ -2792,6 +2792,11 @@
     return z;
   }
 
+  /** "NaN", "Infinity", "-inf"… in a coordinate column of "Element x y z" (null when there is none). */
+  function notNumberWord(t) {
+    for (let k = 1; k <= 3 && k < t.length; k++) if (/^[-+]?(nan|inf|infinity)$/i.test(t[k])) return t[k];
+    return null;
+  }
   function parseXYZ(text, fileName) {
     const ds = newDataset('xyz', fileName);
     const L = splitLines(text);
@@ -2811,6 +2816,12 @@
         }
         const na = int(h[0]);
         const comment = i + 1 < n ? L[i + 1] : '';
+        // a block of 0 atoms is skipped (only the count and comment lines); a negative count cannot be stepped over
+        if (na <= 0) {
+          if (na === 0) { ds.warnings.push('The block at line ' + (i + 1) + ' has no atoms and was skipped.'); i += 2; continue; }
+          if (ds.frames.length) { ds.warnings.push('Stopped reading at line ' + (i + 1) + ': the atom count is ' + na + '.'); break; }
+          throw err('Line ' + (i + 1) + ' gives ' + na + ' atoms: the number of atoms must be positive.');
+        }
         let f;
         if (na > 0 && isPH(L[i + 2]) && L.bmSide) {   // condensed frame (condense.js): labels and coordinates
           const g = L.bmSide.geoms[phIndex(L[i + 2])];
@@ -2828,10 +2839,17 @@
           let ok = true;
           for (let k = 0; k < na; k++) {
             const t = tok(L[i + 2 + k] || '');
+            const bad = notNumberWord(t);
+            if (bad) {
+              const msg = 'Atom ' + (k + 1) + ' (line ' + (i + 3 + k) + ') has a coordinate that is not a number ("' + bad + '").';
+              if (ds.frames.length) { ds.warnings.push('Frame ' + (ds.frames.length + 1) + ': ' + msg + ' Reading stopped there.'); ok = null; break; }
+              throw err(msg);
+            }
             if (t.length < 4 || !isNumTok(t[1]) || !isNumTok(t[2]) || !isNumTok(t[3])) { ok = false; break; }
             Z.push(xyzAtom(t, ds, 'on line ' + (i + 3 + k)));
             xyz.push(num(t[1]), num(t[2]), num(t[3]));
           }
+          if (ok === null) break;
           if (!ok) {
             if (ds.frames.length) { ds.warnings.push('Frame ' + (ds.frames.length + 1) + ' is incomplete and was skipped.'); break; }
             throw err('Expected ' + na + ' atom lines ("Element x y z") after line ' + (i + 2) + '.');
@@ -2852,6 +2870,8 @@
       for (; i < n; i++) {
         const t = tok(L[i]);
         if (!t.length) continue;
+        const bad = notNumberWord(t);
+        if (bad) throw err('Atom ' + (Z.length + 1) + ' (line ' + (i + 1) + ') has a coordinate that is not a number ("' + bad + '").');
         if (t.length < 4 || !isNumTok(t[1]) || !isNumTok(t[2]) || !isNumTok(t[3]) || BM.el.toZ(t[0]) < 0) {
           if (Z.length) break;
           throw err('Not an XYZ file: line ' + (i + 1) + ' is not "Element x y z".');
@@ -2966,6 +2986,11 @@
     if (arr) { for (let k = pos; k < N && cnt < total; k++) scan(arr[k], 0, arr[k].length); }
     else scan(text, pos, N);
     if (cnt < total) throw err('Cube data are truncated: expected ' + total + ' values, found ' + cnt + '.');
+    // values that are not numbers, or too large for the grid's 32-bit floats, would break the surfaces and the saved
+    // files: shown as 0, and the warning says how many
+    let bad = 0;
+    for (const vd of vols) for (let k = 0; k < vd.length; k++) if (!Number.isFinite(vd[k])) { vd[k] = 0; bad++; }
+    if (bad) ds.warnings.push(bad + ' grid value(s) are not numbers or are too large to store (beyond ±3.4e38); they are shown as 0.');
     const head = (c1 + ' ' + c2).toLowerCase();
     let kind = 'other';
     if (hasMO || /\bmo\b|orbital/.test(head)) kind = 'orbital';
@@ -3454,6 +3479,12 @@
 
   // --------------------------------------------------------------- MOL/SDF
   function bondOrder(t) { return t === 1 || t === 2 || t === 3 ? t : t === 4 ? 1.5 : 1; }
+  /** Bond types 5–8 (query bonds: single or double, single or aromatic, double or aromatic, any) and other
+   *  unknown types are read as single bonds: the warning says how many. */
+  const queryBond = t => !(t >= 1 && t <= 4);
+  function molQueryWarning(ds, n) { if (n) ds.warnings.push(n + ' bond(s) have a query or unknown bond type (5–8: "single or double", "any"…) and were read as single bonds.'); }
+  /** Old-style charge code of the V2000 atom block (column 37–39): 1 = +3, 2 = +2, 3 = +1, 5 = −1, 6 = −2, 7 = −3. */
+  const OLD_CHG = { 1: 3, 2: 2, 3: 1, 5: -1, 6: -2, 7: -3 };
 
   function parseMolV3000(rec, ds) {
     const lines = [];
@@ -3464,8 +3495,8 @@
       while (s.endsWith('-') && k + 1 < rec.length) { s = s.slice(0, -1) + rec[++k].replace(/^M  V30\s?/, '').trim(); }
       lines.push(s);
     }
-    let mode = null;
-    const Z = [], xyz = [], bonds = [], idmap = {};
+    let mode = null, odd = 0;
+    const Z = [], xyz = [], bonds = [], idmap = {}, fc = [];
     for (const s of lines) {
       if (/^BEGIN ATOM/i.test(s)) { mode = 'a'; continue; }
       if (/^BEGIN BOND/i.test(s)) { mode = 'b'; continue; }
@@ -3475,13 +3506,20 @@
         idmap[t[0]] = Z.length;
         const z = BM.el.toZ(t[1]);
         Z.push(z < 0 ? 0 : z); xyz.push(num(t[2]), num(t[3]), num(t[4]));
+        const chg = t.slice(6).find(v => /^CHG=/i.test(v));   // formal charge: CHG=-1
+        fc.push(chg ? int(chg.slice(4)) || 0 : 0);
       } else if (mode === 'b' && t.length >= 4 && idmap[t[2]] !== undefined && idmap[t[3]] !== undefined) {
-        bonds.push([idmap[t[2]], idmap[t[3]], bondOrder(int(t[1]))]);
+        const ty = int(t[1]);
+        if (queryBond(ty)) odd++;
+        bonds.push([idmap[t[2]], idmap[t[3]], bondOrder(ty)]);
       }
     }
     if (!Z.length) throw err('No atoms found in the V3000 connection table.');
-    ds.frames.push(newFrame(Z, xyz));
+    const f = newFrame(Z, xyz);
+    if (fc.some(Boolean)) f.formalCharges = fc;
+    ds.frames.push(f);
     ds.bonds = bonds;
+    ds._molQuery = odd;
     return ds;
   }
 
@@ -3492,10 +3530,11 @@
     let na = int(counts.slice(0, 3)), nb = int(counts.slice(3, 6));
     if (!(na >= 0) || !(nb >= 0)) { const t = tok(counts); na = int(t[0]); nb = int(t[1]); }
     if (!(na >= 0) || !(nb >= 0)) throw err('Cannot read the atom/bond counts line' + where + '.');
-    const Z = [], xyz = [];
+    const Z = [], xyz = [], fc = [];
     for (let k = 0; k < na; k++) {
       const s = rec[4 + k];
       if (s === undefined) throw err('The atom block is truncated' + where + '.');
+      fc.push(OLD_CHG[int(s.slice(36, 39))] || 0);
       let x = num(s.slice(0, 10)), y = num(s.slice(10, 20)), z = num(s.slice(20, 30));
       let sym = s.slice(31, 34).trim();
       if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || !sym) {
@@ -3509,12 +3548,22 @@
       Z.push(zz); xyz.push(x, y, z);
     }
     const bonds = [];
+    let odd = 0;
     for (let k = 0; k < nb; k++) {
       const s = rec[4 + na + k];
       if (s === undefined) { ds.warnings.push('The bond block is truncated.'); break; }
       let a = int(s.slice(0, 3)), b = int(s.slice(3, 6)), o = int(s.slice(6, 9));
       if (!(a > 0 && b > 0)) { const t = tok(s); a = int(t[0]); b = int(t[1]); o = int(t[2]); }
-      if (a > 0 && b > 0 && a <= na && b <= na) bonds.push([a - 1, b - 1, bondOrder(o)]);
+      if (a > 0 && b > 0 && a <= na && b <= na) { if (queryBond(o)) odd++; bonds.push([a - 1, b - 1, bondOrder(o)]); }
+    }
+    // formal charges: "M  CHG  n  aaa vvv …" lines replace the atom block's old charge codes (CTfile rules)
+    const chgLines = rec.slice(4 + na + nb).filter(l => l.startsWith('M  CHG'));
+    if (chgLines.length) {
+      fc.fill(0);
+      for (const l of chgLines) {
+        const t = tok(l.slice(6)), m = int(t[0]);
+        for (let q = 0; q < m && 2 + 2 * q < t.length; q++) { const a = int(t[1 + 2 * q]), v = int(t[2 + 2 * q]); if (a >= 1 && a <= na && Number.isInteger(v)) fc[a - 1] = v; }
+      }
     }
     // the energy BlueMolecule's own "SDF (all geometries)" stores, in hartree ("> <ENERGY>")
     let energy = null;
@@ -3522,7 +3571,7 @@
       const k = rec.findIndex(s => /^>\s+.*<ENERGY>/.test(s));
       if (k >= 0 && isNumTok((rec[k + 1] || '').trim())) energy = num(rec[k + 1].trim());
     }
-    return { Z, xyz, bonds, energy };
+    return { Z, xyz, bonds, energy, fc: fc.some(Boolean) ? fc : null, odd };
   }
   function parseMol(text, fileName) {
     const ds = newDataset('mol', fileName);
@@ -3553,6 +3602,8 @@
         ds.frames.length = 1;
         ds.warnings.push('This SD file holds ' + recs.length + ' records of different molecules; only the first is shown.');
       } else if (ds.frames.length > 1) ds.frames[0].label = rec[0].trim() || null;
+      molQueryWarning(ds, ds._molQuery);
+      delete ds._molQuery;
       return ds;
     }
     const first = molRecord(rec, ds, recs.length > 1 ? 1 : 0);
@@ -3568,7 +3619,7 @@
       m.title = recs[r][0].trim();
       more.push(m);
     }
-    const add = (m, label) => { const f = newFrame(m.Z, m.xyz); if (m.energy !== null) f.energy = m.energy; f.label = label || null; ds.frames.push(f); return f; };
+    const add = (m, label) => { const f = newFrame(m.Z, m.xyz); if (m.energy !== null) f.energy = m.energy; if (m.fc) f.formalCharges = m.fc; f.label = label || null; ds.frames.push(f); return f; };
     if (same) {
       add(first, rec[0].trim() || null);
       for (const m of more) add(m, m.title || null);
@@ -3577,6 +3628,7 @@
       add(first, null);
     }
     ds.bonds = first.bonds;
+    molQueryWarning(ds, first.odd);
     return ds;
   }
 
@@ -3622,8 +3674,8 @@
     const ds = newDataset('pdb', fileName);
     const L = splitLines(text);
     const models = [];
-    const fresh = () => ({ Z: [], xyz: [], names: [], res: [], ids: [], ch: [], bf: [], oc: [], anyCh: false });
-    let cur = null, title = [], header = '', unknown = 0;
+    const fresh = () => ({ Z: [], xyz: [], names: [], res: [], ids: [], ch: [], bf: [], oc: [], alt: [], ic: [], anyCh: false, anyAlt: false, anyIc: false });
+    let cur = null, title = [], header = '', unknown = 0, altSkipped = 0;
     const ss = []; // HELIX / SHEET records -> ds.secondaryStructure
     for (let raw of L) {
       if (raw.indexOf('\t') >= 0) raw = raw.replace(/\t/g, ' ');
@@ -3648,6 +3700,11 @@
         const cid = (raw[21] || ' ').trim() || raw.slice(72, 76).trim();
         if (cid) cur.anyCh = true;
         cur.ch.push(cid); cur.oc.push(num(raw.slice(54, 60))); cur.bf.push(num(raw.slice(60, 66)));
+        // alternate location (column 17) and insertion code (column 27)
+        const alt = (raw[16] || ' ').trim(), ic = (raw[26] || ' ').trim();
+        cur.alt.push(alt); cur.ic.push(ic);
+        if (alt) cur.anyAlt = true;
+        if (ic) cur.anyIc = true;
         continue;
       }
       if (rec === 'HELIX ' || rec === 'SHEET ') {
@@ -3671,17 +3728,61 @@
     if (!models.length) throw err('No ATOM or HETATM records found.');
     if (unknown) ds.warnings.push(unknown + ' atom(s) with an unrecognised element were read as dummy atoms.');
     models.forEach((m, k) => {
+      if (m.anyAlt) { const r = pdbAltLocs(m); m = r.m; altSkipped += r.skipped; }
       const f = newFrame(m.Z, m.xyz);
       f.atomNames = m.names; f.resNames = m.res; f.resIds = m.ids;
       if (m.anyCh) f.chains = m.ch;
+      if (m.anyIc) f.insCodes = m.ic;
       if (m.bf.some(v => Number.isFinite(v) && v !== 0)) f.bfactors = Float32Array.from(m.bf);
       if (m.oc.some(v => Number.isFinite(v) && v !== 1)) f.occupancy = Float32Array.from(m.oc);
       if (models.length > 1) f.label = 'Model ' + (k + 1);
       ds.frames.push(f);
     });
+    if (altSkipped) ds.warnings.push('Alternate locations: the one with the highest occupancy is shown for each residue (' + altSkipped + ' atom record(s) skipped).');
     if (ss.length) ds.secondaryStructure = ss;
     ds.title = title.join(' ').trim() || header || ds.title;
     return ds;
+  }
+  /** Alternate locations (PDB column 17, mmCIF label_alt_id): one conformer per residue. The residue's location is
+   *  the one with the highest occupancy (the first one listed on a tie); an atom that has no record with that
+   *  location keeps its own best one, unless it belongs to another residue type (microheterogeneity). Atoms without
+   *  an alternate location are always kept. r = {n, res(i), atom(i), resName(i), alt(i), occ(i)} -> {keep, skipped}. */
+  function pickAltLocs(r) {
+    const per = new Map(), recs = new Map(), occ = i => (Number.isFinite(r.occ(i)) ? r.occ(i) : 0);
+    for (let i = 0; i < r.n; i++) {
+      const a = r.alt(i);
+      if (!a) continue;
+      const k = r.res(i);
+      let m = per.get(k);
+      if (!m) per.set(k, (m = new Map()));
+      if (!m.has(a)) m.set(a, { occ: -Infinity, resName: r.resName(i) });
+      m.get(a).occ = Math.max(m.get(a).occ, occ(i));
+      const ak = k + '|' + r.atom(i);
+      if (!recs.has(ak)) recs.set(ak, []);
+      recs.get(ak).push(i);
+    }
+    const chosen = new Map();
+    for (const [k, m] of per) { let best = null; for (const [a, v] of m) if (!best || v.occ > best.v.occ) best = { a, v }; chosen.set(k, best); }
+    const keep = new Uint8Array(r.n);
+    for (let i = 0; i < r.n; i++) if (!r.alt(i)) keep[i] = 1;
+    for (const list of recs.values()) {
+      const c = chosen.get(r.res(list[0]));
+      let pick = list.find(i => r.alt(i) === c.a);
+      if (pick === undefined && r.resName(list[0]) === c.v.resName) { pick = list[0]; for (const i of list) if (occ(i) > occ(pick)) pick = i; }
+      if (pick !== undefined) keep[pick] = 1;
+    }
+    const out = [];
+    for (let i = 0; i < r.n; i++) if (keep[i]) out.push(i);
+    return { keep: out, skipped: r.n - out.length };
+  }
+  function pdbAltLocs(m) {
+    const { keep, skipped } = pickAltLocs({ n: m.Z.length, res: i => m.ch[i] + '|' + m.ids[i] + '|' + m.ic[i], atom: i => m.names[i],
+      resName: i => m.res[i], alt: i => m.alt[i], occ: i => m.oc[i] });
+    const take = a => keep.map(i => a[i]), xyz = [];
+    for (const i of keep) xyz.push(m.xyz[3 * i], m.xyz[3 * i + 1], m.xyz[3 * i + 2]);
+    const out = Object.assign({}, m, { Z: take(m.Z), xyz, names: take(m.names), res: take(m.res), ids: take(m.ids), ch: take(m.ch),
+      bf: take(m.bf), oc: take(m.oc), alt: take(m.alt), ic: take(m.ic) });
+    return { m: out, skipped };
   }
 
   function parseGRO(text, fileName) {
@@ -3698,6 +3799,12 @@
         throw err('Line 2 of a .gro file must hold the number of atoms.');
       }
       const na = int(cnt);
+      // a count of 0 or less has no atom lines to step over (a negative one would re-read the same frame forever)
+      if (na <= 0) {
+        if (na === 0 && ds.frames.length) { ds.warnings.push('Frame ' + (ds.frames.length + 1) + ' (line ' + (i + 2) + ') has no atoms and was skipped.'); i += 3; continue; }
+        if (ds.frames.length) { ds.warnings.push('Stopped reading at line ' + (i + 2) + ': the atom count is ' + na + '.'); break; }
+        throw err('Line ' + (i + 2) + ' gives ' + na + ' atoms: a .gro file needs at least one atom.');
+      }
       const first = L[i + 2] || '';
       let w = 8;
       const d1 = first.indexOf('.', 20), d2 = d1 >= 0 ? first.indexOf('.', d1 + 1) : -1;
@@ -4061,7 +4168,14 @@
     if (!head.trim()) {
       let k = 0;
       while (k < lines.length && !lines[k].trim()) k++;
-      if (k === lines.length) throw err('"' + shown + '" is empty.');
+      if (k === lines.length) {
+        // part of a large file chosen in the Load dialog: nothing was in the chosen steps (a range past the end)
+        const st = side && side.loaded && side.loaded.steps;
+        if (st && !st.loaded && st.total) {
+          throw err('No geometry of "' + shown + '" is in the chosen ' + (st.mode === 'range' ? 'range (' + st.from + ' to ' + (st.to || 'the end') + ')' : 'steps') + ': the file has ' + st.total + '.');
+        }
+        throw err('"' + shown + '" is empty.');
+      }
     }
     if (!side && /[\u0000-\u0008]/.test(head.slice(0, 4096))) {
       throw err('"' + shown + '" looks like a binary file that BlueMolecule cannot read. Supported: ' + supportedList() + '.');
@@ -4138,6 +4252,7 @@
   BM.qmmmMatch = qmmmMatch;
   BM.qmRegionFromLinks = qmRegionFromLinks;
   BM.oniomLayersFromPopulation = oniomLayersFromPopulation;
+  BM.pickAltLocs = pickAltLocs;   // also used by the mmCIF reader (readers-struct.js)
   BM.oniomAtomRow = oniomAtomRow;
   BM.linesToText = asText;
   BM.maxJoinChars = 3e8;

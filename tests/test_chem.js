@@ -503,6 +503,48 @@ test('performance', () => {
   ok(Number(process.hrtime.bigint() - t1) / 1e6 < 200, 'parsing is fast');
 });
 
+// ------------------------------------------------------------------ 2.6.4: geometry edits on degenerate geometry
+test('2.6.4 geometry edits refuse undefined angles and dihedrals', () => {
+  const chain = [0, 1, 1, 2, 2, 3];
+  // the middle atom on an end atom: the angle is not defined
+  throwsMsg(() => G.setAngle(new Float64Array([0, 0, 0, 0, 0, 0, 1, 0, 0]), [0, 1, 1, 2], 0, 1, 2, 109.5), /not defined/, 'setAngle i on j');
+  throwsMsg(() => G.setAngle(new Float64Array([1, 0, 0, 0, 0, 0, 0, 0, 0]), [0, 1, 1, 2], 0, 1, 2, 109.5), /not defined/, 'setAngle k on j');
+  throwsMsg(() => G.setAngle(new Float64Array([1, 0, 0, 0, 0, 0, 0, 1, 0]), [0, 1, 1, 2], 0, 1, 2, 200), /between 0 and 180/, 'setAngle 200°');
+  throwsMsg(() => G.setAngle(new Float64Array([1, 0, 0, 0, 0, 0, 0, 1, 0]), [0, 1, 1, 2], 0, 1, 2, NaN), /between 0 and 180/, 'setAngle NaN');
+  const lin = G.setAngle(new Float64Array([1, 0, 0, 0, 0, 0, -1, 0, 0]), [0, 1, 1, 2], 0, 1, 2, 120);   // a linear angle still bends
+  near(G.angle(lin.xyz, 0, 1, 2), 120, 1e-6, 'setAngle bends a linear angle');
+  // the middle atoms coincide, or an end atom lies on the central line: the dihedral is not defined
+  const coinc = new Float64Array([0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1]);
+  ok(Number.isNaN(G.dihedral(coinc, 0, 1, 2, 3)), 'dihedral NaN when j = k');
+  ok(Number.isNaN(G.dihedral(new Float64Array([0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 1, 0]), 0, 1, 2, 3)), 'dihedral NaN when i, j, k are in a line');
+  throwsMsg(() => G.setDihedral(coinc, chain, 0, 1, 2, 3, 60), /middle atoms coincide/, 'setDihedral j = k');
+  throwsMsg(() => G.setDihedral(new Float64Array([0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 1, 0]), chain, 0, 1, 2, 3, 60), /not defined/, 'setDihedral i on the axis');
+  const ok4 = new Float64Array([0, 1, 0, 0, 0, 0, 1.5, 0, 0, 1.5, 1, 0]);
+  near(G.dihedral(G.setDihedral(ok4, chain, 0, 1, 2, 3, 60).xyz, 0, 1, 2, 3), 60, 1e-6, 'setDihedral still works');
+  // a zero rotation axis leaves the atoms where they are
+  const x = new Float64Array([1, 0, 0, 0, 1, 0]);
+  G.rotateAtoms(x, [0, 1], [0, 0, 0], [0, 0, 0], Math.PI / 2);
+  eq(Array.from(x).join(','), '1,0,0,0,1,0', 'rotateAtoms with a zero axis');
+  eq(G.molWeight([119, 1]), G.molWeight([1]), 'molWeight skips Z outside the table');
+  throwsMsg(() => G.normalizedMode(new Float64Array([3, 4]), 1), /three numbers per atom/, 'normalizedMode length');
+});
+test('2.6.4 SMILES valences and bond orders without hydrogens', () => {
+  throwsMsg(() => C.parseSmiles('C(C)(C)(C)(C)C'), /atom 1 \(C\) has 5 bonds, more than C can have \(4\)/, 'pentavalent carbon');
+  throwsMsg(() => C.parseSmiles('[CH5]'), /5 bonds counting its hydrogens/, '[CH5]');
+  throwsMsg(() => C.parseSmiles('[NH5]'), /more than N can have \(3\)/, '[NH5]');
+  throwsMsg(() => C.parseSmiles('S(=O)(=O)(=O)(=O)O'), /9 bonds/, 'S with nine bonds');
+  for (const s of ['[NH4+]', 'F[P-](F)(F)(F)(F)F', 'FS(F)(F)(F)(F)F', 'FI(F)(F)(F)(F)(F)F', '[C-]#[O+]', 'CN(=O)=O', 'Cl[Pt](Cl)([NH3])[NH3]', 'C[S+](C)[CH2-]']) {
+    let e = null;
+    try { C.parseSmiles(s); } catch (x) { e = x.message; }
+    ok(e === null, s + ' is still accepted' + (e ? ': ' + e : ''));
+  }
+  // nitromethane without hydrogens: N=O (1.22 Å) and N+/O−, not C=N (1.47 Å) with two O−
+  const Zn = [6, 7, 8, 8], Xn = [0, 0, 0, 1.47, 0, 0, 2.08, 1.057, 0, 2.08, -1.057, 0];
+  const r = C.perceiveBondOrders({ Z: Zn, xyz: Xn, bonds: [[0, 1, 1], [1, 2, 1], [1, 3, 1]] }, { withCharges: true });
+  eq(r.bonds.map(b => b[2]).join(','), '1,2,1', 'heavy-atom nitromethane: C–N single, one N=O');
+  eq(r.formalCharges.reduce((s, q) => s + q, 0), 0, 'heavy-atom nitromethane is neutral');
+});
+
 // ------------------------------------------------------------------ summary
 console.log('\nBlueMolecule chemistry tests: ' + pass + ' passed, ' + fail + ' failed');
 if (fail) {

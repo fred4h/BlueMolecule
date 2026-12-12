@@ -126,10 +126,10 @@
     if (ctx._cls) return ctx._cls;
     const f = ctx.frame, Z = f.Z;
     const e = topoCache.get(Z);
-    if (e && e.n === ctx.n && e.names === (f.atomNames || null) && e.res === (f.resNames || null) && e.ids === (f.resIds || null) && e.ch === (f.chains || null) &&
+    if (e && e.n === ctx.n && e.names === (f.atomNames || null) && e.res === (f.resNames || null) && e.ids === (f.resIds || null) && e.ch === (f.chains || null) && e.ic === (f.insCodes || null) &&
       (f.resNames || e.nb === ctx.bonds.length)) { ctx._cls = e.cls; return e.cls; }
     const cls = buildClass(ctx);
-    topoCache.set(Z, { n: ctx.n, names: f.atomNames || null, res: f.resNames || null, ids: f.resIds || null, ch: f.chains || null, nb: ctx.bonds.length, cls });
+    topoCache.set(Z, { n: ctx.n, names: f.atomNames || null, res: f.resNames || null, ids: f.resIds || null, ch: f.chains || null, ic: f.insCodes || null, nb: ctx.bonds.length, cls });
     ctx._cls = cls;
     return cls;
   }
@@ -138,13 +138,14 @@
     const names = f.atomNames && f.atomNames.length === n ? f.atomNames : null;
     const rn = f.resNames && f.resNames.length === n ? f.resNames : null;
     const ri = f.resIds && f.resIds.length === n ? f.resIds : null, chs = f.chains && f.chains.length === n ? f.chains : null;
+    const ics = f.insCodes && f.insCodes.length === n ? f.insCodes : null;   // PDB insertion codes: 52A and 52B are two residues
     const resOf = new Int32Array(n);
     let nRes = 0;
     if (rn) {
-      let pn, pi, pc;
+      let pn, pi, pc, pic;
       for (let i = 0; i < n; i++) {
-        const a = rn[i], b0 = ri ? ri[i] : 0, b = b0 === b0 ? b0 : null, c = chs ? chs[i] : null;
-        if (i === 0 || a !== pn || b !== pi || c !== pc) { nRes++; pn = a; pi = b; pc = c; }
+        const a = rn[i], b0 = ri ? ri[i] : 0, b = b0 === b0 ? b0 : null, c = chs ? chs[i] : null, ic = ics ? ics[i] : null;
+        if (i === 0 || a !== pn || b !== pi || c !== pc || ic !== pic) { nRes++; pn = a; pi = b; pc = c; pic = ic; }
         resOf[i] = nRes - 1;
       }
     } else if (n) {

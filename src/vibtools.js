@@ -67,6 +67,7 @@
 
   /** Displacement u of `mode` scaled so the largest atom shift is amp Å, and the geometries eq - u and eq + u. */
   function ends(eq, mode, amp) {
+    if (mode.length !== eq.length) throw new Error('The normal mode has ' + mode.length / 3 + ' atoms but the structure ' + eq.length / 3 + '.');
     const u = BM.geom.normalizedMode(mode, amp);
     const minus = new Float64Array(eq.length), plus = new Float64Array(eq.length);
     for (let k = 0; k < eq.length; k++) { minus[k] = eq[k] - u[k]; plus[k] = eq[k] + u[k]; }

@@ -202,7 +202,8 @@
           q.push(c);
         }
         const fl = F.cur();
-        if (fl && q.length === fl.Z.filter(z => z > 0).length) ds.charges = { Mulliken: q.length === fl.Z.length ? q : fl.Z.map(() => 0) };
+        // one row per real atom: dummy atoms of the geometry get 0 and the real ones keep their charges, in order
+        if (fl && q.length === fl.Z.filter(z => z > 0).length) { let k = 0; ds.charges = { Mulliken: fl.Z.map(z => (z > 0 ? q[k++] : 0)) }; }
         i = j - 1;
         continue;
       }

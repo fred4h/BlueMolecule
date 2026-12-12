@@ -144,5 +144,23 @@ test('ECD spectrum', () => {
   ok(nm.curve.y.every(v => v <= 0) && nm.sticks[0].y === -10, 'negative R gives a negative band');
 });
 
+test('2.6.4 RMSD input, NMR stick groups and Raman settings', () => {
+  const A = BM.analysis, x3 = [0, 0, 0, 1, 0, 0, 0, 1, 0];
+  const throws = (fn, re, msg) => { try { fn(); ok(false, msg + ': no error'); } catch (e) { ok(re.test(e.message), msg + ': ' + e.message); } };
+  throws(() => A.rmsd(x3, x3.slice(0, 6)), /same atoms \(got 3 and 2 atoms\)/, 'rmsd: different atom counts');
+  throws(() => A.kabsch(x3, x3.concat([1, 1, 1])), /same atoms/, 'kabsch: different atom counts');
+  throws(() => A.rmsd([], []), /at least one atom/, 'rmsd: no atoms');
+  throws(() => A.maxDeviation(x3, x3.slice(0, 3)), /same atoms/, 'maxDeviation: different atom counts');
+  near(A.rmsd(x3, x3), 0, 1e-12, 'rmsd of a structure with itself');
+  // five shifts 0.04 ppm apart: no single stick over 0.16 ppm at a tolerance of 0.05
+  const st = A.nmrSticks({ nmr: { iso: [100, 100.04, 100.08, 100.12, 100.16] } }, [6, 6, 6, 6, 6], 6, { tol: 0.05 });
+  ok(st.every(s => Math.max(...s.atoms.map(i => [100, 100.04, 100.08, 100.12, 100.16][i])) - Math.min(...s.atoms.map(i => [100, 100.04, 100.08, 100.12, 100.16][i])) <= 0.05 + 1e-9),
+    'each NMR stick spans at most the tolerance: ' + st.map(s => s.count).join('+'));
+  const opt = o => Object.assign({ scale: 1, fwhm: 10, xmin: 0, xmax: 12000, n: 10, shape: 'gaussian', laser: 532, temperature: 298.15, yMode: 'intensity' }, o);
+  eq(BM.spectrum.raman({ freqs: [10000], raman: [1] }, opt({ laser: 1064 })).sticks[0].y, 0, 'Raman: a mode above the laser wavenumber has no intensity');
+  ok(BM.spectrum.raman({ freqs: [1000], raman: [1] }, opt({ temperature: -100 })).sticks[0].y > 0, 'Raman: a negative temperature falls back to 298.15 K (positive intensity)');
+  ok(BM.spectrum.raman({ freqs: [1000], raman: [1] }, opt({ laser: -5 })).sticks[0].y > 0, 'Raman: a negative laser wavelength falls back to 532 nm');
+});
+
 console.log('\nBlueMolecule analysis tests: ' + pass + ' passed, ' + fail + ' failed');
 if (fail) { for (const f of failures) console.log('  FAIL ' + f); process.exit(1); }

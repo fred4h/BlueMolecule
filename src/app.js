@@ -17,7 +17,7 @@
     cartoon: { bg: 'white', material: 'flat', ao: 0, outline: 2, dof: 0, shadows: false, floor: false, gradient: false, fog: false }
   };
   const FX_KEYS = ['material', 'ao', 'outline', 'dof', 'shadows', 'floor', 'gradient'];
-  const VERSION = '2.6.3';
+  const VERSION = '2.6.4';
   const esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const isNum = v => typeof v === 'number' && isFinite(v);
   const fx = (v, d) => (isNum(v) ? v.toFixed(d) : '—');
@@ -249,7 +249,8 @@
     if (list) {
       const pairs = new Uint32Array(list.length * 2), orders = new Float32Array(list.length);
       list.forEach((b, k) => { pairs[2 * k] = b[0]; pairs[2 * k + 1] = b[1]; orders[k] = b[2] === undefined ? 1 : +b[2] || 1; });
-      t = { pairs, orders, perceived: false, charges: f.bonds ? f.formalCharges || null : null };
+      // formal charges of the frame (edited, or read from a Molfile/Mol2/CML file with its bonds)
+      t = { pairs, orders, perceived: false, charges: f.formalCharges && f.formalCharges.length === f.Z.length ? f.formalCharges : null };
     } else t = { pairs: geom.computeBonds(f.Z, f.xyz, { tolerance: state.view.tol }), orders: undefined, perceived: true, charges: null };
     d.bonds.set(key, t);
     return t;
@@ -744,7 +745,15 @@
   function openData(name, data, note) {
     if (data.meta && data.meta.needsTopology) return attachCoordinates(name, data);
     const a = state.active, n0 = data.frames[0] && data.frames[0].Z ? data.frames[0].Z.length : -1;
-    if (a && a.pending && !(data.meta && data.meta.topologyOnly) && n0 === a.data.frames[0].Z.length) return attachFrames(a, name, data);
+    if (a && a.pending && !(data.meta && data.meta.topologyOnly) && n0 === a.data.frames[0].Z.length) {
+      // a structure file has elements of its own: it gives the coordinates of the topology only if they match atom by
+      // atom (its dummy or unknown atoms match anything), not just in number
+      const T = a.data.frames[0].Z, S = data.frames[0].Z;
+      let bad = -1;
+      for (let i = 0; i < n0 && bad < 0; i++) if (S[i] > 0 && T[i] > 0 && S[i] !== T[i]) bad = i;
+      if (bad < 0) return attachFrames(a, name, data);
+      toast(`${name} has as many atoms as ${a.name}, but atom ${bad + 1} is ${el.symbol(S[bad])} there and ${el.symbol(T[bad])} in the topology, so it opened as a document of its own.`, true);
+    }
     return addDoc(name, data, note);
   }
   function attachCoordinates(name, data) {
@@ -1329,8 +1338,10 @@
     const s = d.selection, xyz = R.xyz, n = xyz.length / 3;
     if (s.length < 2 || s.length > 4 || s.some(i => i >= n)) return null;
     if (s.length === 2) { const v = geom.dist(xyz, s[0], s[1]); return { kind: 'distance', value: v, text: v.toFixed(4) + ' Å', unit: 'Å' }; }
-    if (s.length === 3) { const v = geom.angle(xyz, s[0], s[1], s[2]); return { kind: 'angle', value: v, text: v.toFixed(2) + '°', unit: '°' }; }
-    const v = geom.dihedral(xyz, s[0], s[1], s[2], s[3]); return { kind: 'dihedral', value: v, text: v.toFixed(2) + '°', unit: '°' };
+    // an angle or dihedral is NaN when it is not defined (coincident atoms, atoms in a line)
+    const deg = v => (Number.isFinite(v) ? v.toFixed(2) + '°' : 'not defined');
+    if (s.length === 3) { const v = geom.angle(xyz, s[0], s[1], s[2]); return { kind: 'angle', value: v, text: deg(v), unit: '°' }; }
+    const v = geom.dihedral(xyz, s[0], s[1], s[2], s[3]); return { kind: 'dihedral', value: v, text: deg(v), unit: '°' };
   }
   /** Measurement chip and lines; `light` (animation frames) skips the Build-panel refresh. */
   function updateMeasure(light) {
@@ -1794,10 +1805,12 @@
       const schemes = Object.keys(data.charges).filter(k => Array.isArray(data.charges[k]));
       if (schemes.length) {
         const q = data.charges[d.chargeScheme] || data.charges[schemes[0]];
-        const Z = data.frames[data.frames.length - 1].Z;
+        // the rows are the atoms of the geometry on screen: after atoms were added or deleted the charges no longer fit
+        const Z = curFrame(d).Z, fits = q.length === Z.length;
         html += `<div class="sec" id="sec-charges"><h3>Atomic charges</h3><div class="field"><span>Scheme</span><select data-charge-scheme>${schemes.map(s => `<option ${s === d.chargeScheme ? 'selected' : ''}>${s}</option>`).join('')}</select><span></span></div>
-          <table class="list" style="margin-top:8px"><tr><th>Atom</th><th>Charge</th>${data.spins && data.spins.Mulliken ? '<th>Spin</th>' : ''}</tr>
-          ${q.slice(0, 600).map((v, i) => `<tr class="row" data-atom="${i}"><td>${el.symbol(Z[i] || 0)}${i + 1}</td><td>${fx(v, 4)}</td>${data.spins && data.spins.Mulliken ? `<td>${fx(data.spins.Mulliken[i], 4)}</td>` : ''}</tr>`).join('')}</table>
+          ${fits ? `<table class="list" style="margin-top:8px"><tr><th>Atom</th><th>Charge</th>${data.spins && data.spins.Mulliken ? '<th>Spin</th>' : ''}</tr>
+          ${q.slice(0, 600).map((v, i) => `<tr class="row" data-atom="${i}"><td>${el.symbol(Z[i] || 0)}${i + 1}</td><td>${fx(v, 4)}</td>${data.spins && data.spins.Mulliken ? `<td>${fx(data.spins.Mulliken[i], 4)}</td>` : ''}</tr>`).join('')}</table>`
+    : `<p class="dim" id="charges-misfit">These charges are for the file's ${q.length} atoms; the geometry on screen has ${Z.length}. Go back to a geometry of the file to see them.</p>`}
           </div>`;
       }
     }
@@ -2290,6 +2303,9 @@
     if (!f.formalCharges || f.formalCharges.length !== n) f.formalCharges = new Array(n).fill(0);
     invalidateTopo(d, fi);
   }
+  /** Per-atom residue information of a frame, copied, remapped and restored together with the atoms. */
+  const ATOM_INFO = ['atomNames', 'resNames', 'resIds', 'chains', 'insCodes'];
+  const copyArr = a => (a ? Array.from(a) : null);
   function ensureEditFrame(d) {
     const f = curFrame(d);
     if (f.edited) { ensureTopology(d, d.frameIndex); return f; }
@@ -2302,29 +2318,33 @@
     }
     const nf = {
       Z: f.Z.slice(), xyz: Float64Array.from(f.xyz), energy: null, energies: null, label: 'Edited', converged: false, opt: null,
-      atomNames: f.atomNames ? f.atomNames.slice() : null, resNames: f.resNames ? f.resNames.slice() : null, resIds: f.resIds ? f.resIds.slice() : null, edited: true,
-      cell: (c => (c ? c.map(v => v.slice()) : null))(cellOf(d, f)),
+      edited: true, cell: (c => (c ? c.map(v => v.slice()) : null))(cellOf(d, f)),
       bonds: bonds || kit.pairsToList(t.pairs, null), formalCharges: fc ? fc.slice() : new Array(f.Z.length).fill(0)
     };
+    for (const k of ATOM_INFO) nf[k] = copyArr(f[k]);   // names, residues, chains, insertion codes
     d.data.frames.push(nf);
     d.frameIndex = d.data.frames.length - 1;
     return nf;
   }
-  const copyArr = a => (a ? Array.from(a) : null);
   function snapshotFrame(d) {
     const f = curFrame(d);
-    return { fi: d.frameIndex, Z: f.Z.slice(), xyz: Float64Array.from(f.xyz), bonds: f.bonds ? f.bonds.map(b => b.slice()) : null, formalCharges: copyArr(f.formalCharges),
-      atomNames: copyArr(f.atomNames), resNames: copyArr(f.resNames), resIds: copyArr(f.resIds), selection: d.selection.slice(),
+    const s = { fi: d.frameIndex, Z: f.Z.slice(), xyz: Float64Array.from(f.xyz), bonds: f.bonds ? f.bonds.map(b => b.slice()) : null, formalCharges: copyArr(f.formalCharges),
+      selection: d.selection.slice(), frozen: d.frozen.slice(), label: f.label,
       cell: f.cell === undefined ? undefined : f.cell ? f.cell.map(v => v.slice()) : null };
+    for (const k of ATOM_INFO) s[k] = copyArr(f[k]);
+    return s;
   }
   function restoreFrame(d, s) {
     const f = d.data.frames[s.fi];
-    f.Z = s.Z; f.xyz = s.xyz; f.bonds = s.bonds; f.formalCharges = s.formalCharges; f.atomNames = s.atomNames; f.resNames = s.resNames; f.resIds = s.resIds;
+    f.Z = s.Z; f.xyz = s.xyz; f.bonds = s.bonds; f.formalCharges = s.formalCharges;
+    for (const k of ATOM_INFO) f[k] = s[k] === undefined ? null : s[k];
+    if (s.label !== undefined) f.label = s.label;
     if (s.cell !== undefined) f.cell = s.cell;
     d.frameIndex = s.fi;
     const n = f.Z.length;
     d.selection = (s.selection || d.selection).filter(i => i < n);
-    d.frozen = d.frozen.filter(i => i < n);
+    // the frozen atoms of that moment (an edit renumbers or clears them)
+    d.frozen = (s.frozen || d.frozen).filter(i => i < n);
   }
   /** Engine-ready copy of a frame: {Z, xyz, bonds, formalCharges} (engines never mutate their input). */
   function frameMol(f) {
@@ -2337,7 +2357,7 @@
     const n0 = f.Z.length, n1 = mol.Z.length, idx = i => (map ? map[i] : i);
     const remap = a => { if (!a) return null; const out = new Array(n1).fill(null); for (let i = 0; i < n0 && i < a.length; i++) { const j = idx(i); if (j >= 0 && j < n1) out[j] = a[i]; } return out; };
     const remapList = l => [...new Set(l.map(idx).filter(j => j >= 0 && j < n1))];
-    f.atomNames = remap(f.atomNames); f.resNames = remap(f.resNames); f.resIds = remap(f.resIds);
+    for (const k of ATOM_INFO) f[k] = remap(f[k]);
     f.Z = Array.from(mol.Z); f.xyz = Float64Array.from(mol.xyz);
     f.bonds = (mol.bonds || []).map(b => [b[0], b[1], b[2] === undefined ? 1 : +b[2]]);
     f.formalCharges = mol.formalCharges && mol.formalCharges.length === n1 ? Array.from(mol.formalCharges, q => +q || 0) : new Array(n1).fill(0);
@@ -2424,12 +2444,25 @@
       if (r.ring) toast('Atoms are in a ring, so only the last selected atom was moved.');
     }, 'Geometry edited');
   }
+  /** An atom name for a new element: the old symbol replaced when the rest is a number ("N12" -> "O12"), else the symbol. */
+  function renamedAtom(name, z0, z) {
+    const old = z0 > 0 ? el.symbol(z0) : '', sym = el.symbol(z), rest = old && name.toUpperCase().startsWith(old.toUpperCase()) ? name.slice(old.length) : null;
+    return rest !== null && /^[0-9'\"*]*$/.test(rest) ? sym + rest : sym;
+  }
   function editElement() {
     const d = state.active, inp = $('#edit-el'), z = el.toZ(inp ? inp.value : '');
     if (!d || !d.selection.length) return;
     if (z <= 0) return toast('Unknown element symbol.', true);
     const s = d.selection.slice();
-    doEdit(f => { for (const i of s) f.Z[i] = z; }, `Changed ${s.length} atom${s.length > 1 ? 's' : ''} to ${el.symbol(z)}`);
+    doEdit(f => {
+      for (const i of s) {
+        const z0 = f.Z[i];
+        f.Z[i] = z;
+        // the atom name follows the element (N1 -> O1; a name of another kind becomes the symbol), the formal charge goes
+        if (f.atomNames && f.atomNames[i] !== null && f.atomNames[i] !== undefined) f.atomNames[i] = renamedAtom(String(f.atomNames[i]), z0, z);
+        if (f.formalCharges && f.formalCharges.length > i) f.formalCharges[i] = 0;
+      }
+    }, `Changed ${s.length} atom${s.length > 1 ? 's' : ''} to ${el.symbol(z)}`);
   }
   function editDelete() {
     const d = state.active; if (!d) return;
@@ -2460,11 +2493,13 @@
     const mode = d.vibIndex, u = vibVec(d, mode, amt * sign);
     if (!u) return toast(NOT_LOADED, true);
     const eq = d.data.frames[v.frameIndex];
-    stopAnim(true);
-    const nf = { Z: eq.Z.slice(), xyz: Float64Array.from(eq.xyz, (x, i) => x + u[i]), energy: null, energies: null, label: `ν${mode + 1} ${sign > 0 ? '+' : '−'}${amt}`, converged: false, opt: null, atomNames: null, resNames: null, resIds: null, edited: true };
-    d.data.frames.push(nf);
-    d.frameIndex = d.data.frames.length - 1;
-    refreshScene(true); renderTabs(); renderPanel(); renderPlaybar(); updateStatus();
+    if (!eq || u.length !== eq.xyz.length) return toast('This normal mode does not match its geometry.', true);
+    // an undoable edit of a copy of the equilibrium geometry: names, chains, cell and bonds come with it, and undo
+    // takes the displacement back like any other edit
+    const label = `ν${mode + 1} ${sign > 0 ? '+' : '−'}${amt}`, fi0 = d.frameIndex;
+    d.frameIndex = v.frameIndex;
+    const done = doEdit(f => { f.xyz = Float64Array.from(eq.xyz, (x, i) => x + u[i]); f.label = label; }, `Displaced ${sign > 0 ? '+' : '−'}${amt} Å along mode ${mode + 1}`);
+    if (!done) { d.frameIndex = fi0; return; }
     toast(`New geometry displaced ${sign > 0 ? '+' : '−'}${amt} Å along mode ${mode + 1}. Export it from the Export menu.`);
   }
 
@@ -2564,6 +2599,8 @@
   }
   function uvRange(s, S) {
     let xmin, xmax;
+    // no state with an energy (a file that prints strengths but no energies): an empty plot over a usual range
+    if (!S.length) return s.unit === 'eV' ? [isNum(s.xmin) ? s.xmin : 1, isNum(s.xmax) ? s.xmax : 10] : [isNum(s.xmin) ? s.xmin : 150, isNum(s.xmax) ? s.xmax : 800];
     if (s.unit === 'eV') { const e = S.map(x => x.energyEV); xmin = isNum(s.xmin) ? s.xmin : Math.max(0.5, Math.floor(Math.min(...e) - 1)); xmax = isNum(s.xmax) ? s.xmax : Math.ceil(Math.max(...e) + 1); }
     else { const l = S.map(x => 1239.84198 / x.energyEV); xmin = isNum(s.xmin) ? s.xmin : Math.max(100, Math.floor((Math.min(...l) - 40) / 10) * 10); xmax = isNum(s.xmax) ? s.xmax : Math.min(1500, Math.ceil((Math.max(...l) + 80) / 10) * 10); }
     return [xmin, xmax];
@@ -2579,7 +2616,7 @@
       return Object.assign(r, { xmin, xmax, xLabel: t === 'ir' ? 'Wavenumber (cm⁻¹)' : 'Raman shift (cm⁻¹)' });
     }
     if (t === 'uv' || t === 'ecd') {
-      const S = d.data.excitedStates.filter(x => isNum(x.energyEV) && (t === 'uv' || isNum(x.R)));
+      const S = d.data.excitedStates.filter(x => isNum(x.energyEV) && x.energyEV > 0 && (t === 'uv' || isNum(x.R)));
       const [xmin, xmax] = uvRange(s, S);
       const r = t === 'uv' ? BM.spectrum.uv(S, { xmin, xmax, unit: s.unit, sigmaEV: s.sigma, n: 1400 }) : BM.spectrum.ecd(S, { xmin, xmax, unit: s.unit, sigmaEV: s.sigma, n: 1400 });
       return Object.assign(r, { xmin, xmax, xLabel: s.unit === 'eV' ? 'Excitation energy (eV)' : 'Wavelength (nm)' });
@@ -3090,7 +3127,7 @@
       if (kind === 'xyz') saveFile(baseName(d) + (f.edited ? '_edited' : '') + '.xyz', BM.writers.xyz({ Z: g.Z, xyz: g.xyz, comment: `${d.name} geometry ${d.frameIndex + 1}${isNum(f.energy) ? ' E = ' + f.energy.toFixed(10) : ''}` }));
       else if (kind === 'xyz-all') saveFile(baseName(d) + '_all.xyz', BM.writers.xyzMulti(d.data.frames.map((x, i) => ({ Z: x.Z, xyz: x.xyz, comment: `${d.name} geometry ${i + 1}${isNum(x.energy) ? ' E = ' + x.energy.toFixed(10) : ''}` }))));
       else if (kind === 'mol') saveFile(baseName(d) + '.mol', BM.writers.mol({ Z: g.Z, xyz: g.xyz, bonds: bondPairs(d), title: baseName(d) }));
-      else if (kind === 'pdb') saveFile(baseName(d) + '.pdb', BM.writers.pdb({ Z: g.Z, xyz: g.xyz, atomNames: f.atomNames, resNames: f.resNames, resIds: f.resIds, cell: cellOf(d) }));
+      else if (kind === 'pdb') saveFile(baseName(d) + '.pdb', BM.writers.pdb({ Z: g.Z, xyz: g.xyz, atomNames: f.atomNames, resNames: f.resNames, resIds: f.resIds, chains: f.chains, insCodes: f.insCodes, cell: cellOf(d) }));
     } catch (e) { toast(e.message, true); }
   }
   /** Bonds of the current frame with orders (explicit, from the file, or perceived) for MOL export. */
@@ -3134,7 +3171,7 @@
     const surf = d.surfaces.find(x => x.visible) || d.surfaces[0];
     return {
       Z: g.Z, xyz: g.xyz, bonds: topo.bonds.map(b => [b[0], b[1], b[2] === undefined ? 1 : b[2]]), formalCharges: topo.formalCharges,
-      cell: cellOf(d, f), title: d.built ? d.name : (d.data.title || baseName(d)), atomNames: f.atomNames, resNames: f.resNames, resIds: f.resIds, chains: f.chains || null,
+      cell: cellOf(d, f), title: d.built ? d.name : (d.data.title || baseName(d)), atomNames: f.atomNames, resNames: f.resNames, resIds: f.resIds, chains: f.chains || null, insCodes: f.insCodes || null,
       frames: list.map(x => ({ Z: x.Z, xyz: x.xyz, energy: x.energy, label: x.label, cell: x.cell || null })), frameIndex: all ? Math.max(0, vis.indexOf(d.frameIndex)) : d.frameIndex,
       volume: surf ? surf.vol : null, vibrations: d.data.vibrations, charges: d.data.charges, meta: d.data.meta, baseName: baseName(d), mos: d.data.mos || null,
       orbitalModel: BM.orbitals ? BM.orbitals.model(d.data) : null
@@ -3717,7 +3754,7 @@
       const key = specKey(d.plotType), spec = d.spec[key], k = t.dataset.pc;
       if (k === 'scheme') { d.chargeScheme = t.value; applyColors(); R.requestRender(); if (d.tab === 'info') renderPanel(); renderPlot(); return; }
       if (t.type === 'checkbox') spec[k] = t.checked;
-      else if (t.type === 'number') { const v = parseFloat(t.value); spec[k] = isNum(v) ? v : null; if ((k === 'fwhm' || k === 'sigma') && !(spec[k] > 0)) spec[k] = k === 'fwhm' ? 12 : 0.4; if (k === 'scale' && !(spec[k] > 0)) spec[k] = 1; if (k === 'ref' && !isNum(spec[k])) spec[k] = 0; if (k === 'window' && !(spec[k] > 0)) spec[k] = 10; }
+      else if (t.type === 'number') { const v = parseFloat(t.value); spec[k] = isNum(v) ? v : null; if ((k === 'fwhm' || k === 'sigma') && !(spec[k] > 0)) spec[k] = k === 'fwhm' ? 12 : 0.4; if (k === 'scale' && !(spec[k] > 0)) spec[k] = 1; if (k === 'laser' && !(spec[k] > 0)) spec[k] = 532; if (k === 'temperature' && !(spec[k] > 0)) spec[k] = 298.15; if (k === 'ref' && !isNum(spec[k])) spec[k] = 0; if (k === 'window' && !(spec[k] > 0)) spec[k] = 10; }
       else spec[k] = k === 'z' ? +t.value : t.value;
       if (k === 'unit' && (d.plotType === 'uv' || d.plotType === 'ecd')) { spec.xmin = null; spec.xmax = null; }
       if (key === 'energy' && d.tab === 'steps') renderPanel();

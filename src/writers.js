@@ -38,9 +38,49 @@
   }
   function ix(v, w) { const s = String(v); return s.length >= w ? s : ' '.repeat(w - s.length) + s; }
   function oneLine(s) { return String(s === undefined || s === null ? '' : s).replace(/[\r\n]+/g, ' ').trim(); }
-  function check(m) {
-    if (!m || !m.Z || !m.xyz || m.xyz.length < 3 * m.Z.length) throw new Error('Writer needs Z and xyz arrays of matching size.');
+  /** Every writer's input check: atomic numbers 0 (dummy) to 118, three finite coordinates per atom and, unless
+   *  allowEmpty, at least one atom; shared with writers-struct.js through BM.writerChecks. */
+  function check(m, allowEmpty) {
+    if (!m || !m.Z || !m.xyz) throw new Error('Writer needs Z and xyz arrays.');
+    const n = m.Z.length;
+    if (m.xyz.length !== 3 * n) throw new Error('Writer needs three coordinates per atom (' + n + ' atoms but ' + m.xyz.length + ' numbers).');
+    if (!n && !allowEmpty) throw new Error('There are no atoms to write.');
+    for (let i = 0; i < n; i++) {
+      const z = m.Z[i];
+      if (!Number.isInteger(z) || z < 0 || z > 118) throw new Error('Atom ' + (i + 1) + ' has atomic number ' + z + '; it must be a whole number from 0 (dummy) to 118.');
+    }
+    for (let k = 0; k < 3 * n; k++) {
+      const v = m.xyz[k];
+      if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error('Atom ' + (Math.floor(k / 3) + 1) + ' has a coordinate that is not a number (' + v + '): fix or delete it before saving.');
+    }
   }
+  /** Bonds [[i, j, order]]: two different atoms of the structure each. */
+  function checkBonds(bonds, n) {
+    for (const b of bonds || []) {
+      const i = b && b[0], j = b && b[1];
+      if (!Number.isInteger(i) || !Number.isInteger(j) || i < 0 || j < 0 || i >= n || j >= n || i === j) {
+        throw new Error('A bond (' + (b ? Array.from(b).slice(0, 2).map(v => (Number.isInteger(v) ? v + 1 : v)).join('–') : b) + ') does not join two different atoms of the ' + n + ' in this structure.');
+      }
+    }
+  }
+  /** A cell given (not null): three vectors of finite numbers that span a volume. */
+  function checkCell(cell, what) {
+    if (cell === undefined || cell === null) return;
+    const ok = Array.isArray(cell) && cell.length === 3 && cell.every(v => v && v.length === 3 && Array.from(v).every(x => typeof x === 'number' && Number.isFinite(x)));
+    const det = ok ? cell[0][0] * (cell[1][1] * cell[2][2] - cell[1][2] * cell[2][1]) - cell[0][1] * (cell[1][0] * cell[2][2] - cell[1][2] * cell[2][0]) +
+      cell[0][2] * (cell[1][0] * cell[2][1] - cell[1][1] * cell[2][0]) : 0;
+    if (!ok || !(Math.abs(det) > 1e-6)) throw new Error((what || 'This file') + ' needs a unit cell of three vectors that span a volume; this cell is ' + (ok ? 'flat (its vectors lie in a plane)' : 'not three vectors of numbers') + '.');
+  }
+  /** Formal charges: whole numbers that fit the fixed-width fields of Molfiles. */
+  function checkFormalCharges(fc, n) {
+    if (!fc) return;
+    for (let i = 0; i < Math.min(n, fc.length); i++) {
+      const q = fc[i];
+      if (q === undefined || q === null || q === 0) continue;
+      if (!Number.isInteger(q) || Math.abs(q) > 15) throw new Error('Atom ' + (i + 1) + ' has formal charge ' + q + '; formal charges are whole numbers from -15 to 15.');
+    }
+  }
+  BM.writerChecks = { atoms: check, bonds: checkBonds, cell: checkCell, formalCharges: checkFormalCharges };
   /** fx for free-format (space-separated) files: a number wider than its field still gets a separating space. */
   function fs(x, w, d) { const s = fx(x, w, d); return s[0] === ' ' ? s : ' ' + s; }
   function atomLines(Z, xyz, dummy, w, d) {
@@ -61,31 +101,59 @@
     return frames.map(xyz).join('');
   }
 
+  /** Charge and multiplicity of the direct writers: whole numbers (multiplicity 1 or more), defaults 0 and 1. */
+  function chargeMult(m) {
+    const c = intOpt(m.charge, 0, 'The charge'), s = intOpt(m.multiplicity, 1, 'The multiplicity');
+    if (s < 1) throw new Error('The multiplicity must be 1 or larger.');
+    return c + ' ' + s;
+  }
+  /** Periodic (Tv) vectors for Gaussian: one to three finite, independent vectors; zero vectors are left out. */
+  function tvVectors(cell) {
+    if (!cell) return [];
+    if (!Array.isArray(cell) || cell.length !== 3 || cell.some(v => !v || v.length !== 3 || !Array.from(v).every(x => typeof x === 'number' && Number.isFinite(x)))) {
+      throw new Error('The unit cell is not three vectors of numbers.');
+    }
+    const T = cell.filter(v => Math.hypot(v[0], v[1], v[2]) > 1e-8);
+    const cr = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const free = T.length < 2 ? true : T.length === 2 ? Math.hypot(...cr(T[0], T[1])) > 1e-6 :
+      Math.abs(cr(T[0], T[1]).reduce((s, x, k) => s + x * T[2][k], 0)) > 1e-6;
+    if (!free) throw new Error('The periodic vectors of the cell are parallel or lie in a plane.');
+    return T;
+  }
+
   function gaussianInput(m) {
     check(m);
     const lines = [];
     for (let l of m.link0 || []) { l = oneLine(l); if (l) lines.push(l[0] === '%' ? l : '%' + l); }
-    let route = String(m.route || '#p sp hf/sto-3g').trim();
-    const rl = route.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    const rl = String(m.route || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    if (!rl.length) rl.push('#p sp hf/sto-3g');   // a blank route is a missing one
     if (rl[0][0] !== '#') rl[0] = '# ' + rl[0];
     lines.push(...rl, '', oneLine(m.title) || 'Title', '');
-    lines.push((m.charge === undefined || m.charge === null ? 0 : m.charge) + ' ' +
-      (m.multiplicity === undefined || m.multiplicity === null ? 1 : m.multiplicity));
+    lines.push(chargeMult(m));
     lines.push(...atomLines(m.Z, m.xyz, 'Bq', 15, 8));
-    if (m.cell) for (const v of m.cell) if (Math.hypot(v[0], v[1], v[2]) > 1e-8) lines.push('Tv ' + fs(v[0], 15, 8) + fs(v[1], 15, 8) + fs(v[2], 15, 8));
+    for (const v of tvVectors(m.cell)) lines.push('Tv ' + fs(v[0], 15, 8) + fs(v[1], 15, 8) + fs(v[2], 15, 8));
     return lines.join('\n') + '\n\n\n';   // blank line terminates the molecule specification
+  }
+
+  /** A positive whole number of processors or MB, or 0 (= leave it out) when not given. */
+  function countOpt(v, what) {
+    if (v === undefined || v === null || v === '' || v === 0) return 0;
+    const n = Number(v);
+    if (typeof v === 'boolean' || !Number.isFinite(n) || n < 1) throw new Error(what + ' must be a positive number (got "' + v + '").');
+    return Math.round(n);
   }
 
   function orcaInput(m) {
     check(m);
-    let kw = Array.isArray(m.keywords) ? m.keywords.join(' ') : String(m.keywords || 'HF def2-SVP');
+    const kw = Array.isArray(m.keywords) ? m.keywords.join(' ') : String(m.keywords || '');
     const L = kw.split(/\r?\n/).map(s => s.trim()).filter(Boolean).map(s => (s[0] === '!' ? s : '! ' + s));
-    if (m.nprocs && m.nprocs > 1) L.push('%pal nprocs ' + Math.round(m.nprocs) + ' end');
-    if (m.maxcore) L.push('%maxcore ' + Math.round(m.maxcore));
+    if (!L.length) L.push('! HF def2-SVP');   // blank keywords are missing ones
+    const np = countOpt(m.nprocs, 'The number of processors'), mc = countOpt(m.maxcore, 'maxcore');
+    if (np > 1) L.push('%pal nprocs ' + np + ' end');
+    if (mc) L.push('%maxcore ' + mc);
     const extra = Array.isArray(m.extraBlocks) ? m.extraBlocks : (m.extraBlocks ? [m.extraBlocks] : []);
     for (const b of extra) { const s = String(b).replace(/\s+$/, ''); if (s) L.push(s); }
-    L.push('', '* xyz ' + (m.charge === undefined || m.charge === null ? 0 : m.charge) + ' ' +
-      (m.multiplicity === undefined || m.multiplicity === null ? 1 : m.multiplicity));
+    L.push('', '* xyz ' + chargeMult(m));
     for (const s of atomLines(m.Z, m.xyz, 'DA', 15, 8)) L.push('  ' + s);
     L.push('*');
     return L.join('\n') + '\n';
@@ -109,6 +177,7 @@
     const n = m.Z.length;
     if (n > 999) throw new Error('V2000 molfiles hold at most 999 atoms.');
     const bonds = m.bonds || guessBonds(m.Z, m.xyz);
+    checkBonds(bonds, n);
     if (bonds.length > 999) throw new Error('V2000 molfiles hold at most 999 bonds.');
     outOfRange(m, -9999.9999, 99999.9999, 'Molfile');
     const d = new Date();
@@ -147,8 +216,10 @@
     if (m.cell) {
       const len = v => Math.hypot(v[0], v[1], v[2]);
       const ang = (u, v) => Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (len(u) * len(v) || 1)))) * 180 / Math.PI;
-      const [a, b, c] = m.cell;
-      if (len(a) > 0 && len(b) > 0 && len(c) > 0) {
+      // a cell with fewer than three periodic directions has no CRYST1 record; a damaged one is refused
+      const T = tvVectors(m.cell), [a, b, c] = m.cell;
+      if (T.length === 3) {
+        if ([a, b, c].some(v => len(v) > 99999.999)) throw new Error('PDB cell lengths must be below 100000 Å.');
         L.push('CRYST1' + fx(len(a), 9, 3) + fx(len(b), 9, 3) + fx(len(c), 9, 3) + fx(ang(b, c), 7, 2) +
           fx(ang(a, c), 7, 2) + fx(ang(a, b), 7, 2) + ' P 1           1');
       }
@@ -157,14 +228,18 @@
     for (let i = 0; i < m.Z.length; i++) {
       const el = m.Z[i] > 0 ? BM.el.symbol(m.Z[i]) : 'X';
       counts[el] = (counts[el] || 0) + 1;
-      let name = (m.atomNames && m.atomNames[i]) || (el + counts[el]);
+      // names are fixed-width fields: line breaks and tabs would break the record
+      let name = oneLine(m.atomNames && m.atomNames[i]).replace(/\s+/g, '') || (el + counts[el]);
       name = String(name).slice(0, 4);
       const nm4 = name.length < 4 && el.length === 1 ? (' ' + name).padEnd(4) : name.padEnd(4);
-      const res = String((m.resNames && m.resNames[i]) || 'MOL').slice(0, 4);
+      const res = (oneLine(m.resNames && m.resNames[i]).replace(/\s+/g, '') || 'MOL').slice(0, 4);
       const rid = (m.resIds && Number.isFinite(m.resIds[i]) ? m.resIds[i] : 1) % 10000;
       const rec = PROTEIN.has(res.toUpperCase()) ? 'ATOM  ' : 'HETATM';
-      L.push(rec + ix((i + 1) % 100000, 5) + ' ' + nm4 + ' ' + res.padStart(3).padEnd(4) + 'A' + ix(rid, 4) + '    ' +
-        fx(m.xyz[3 * i], 8, 3) + fx(m.xyz[3 * i + 1], 8, 3) + fx(m.xyz[3 * i + 2], 8, 3) + '  1.00  0.00          ' +
+      // chain: one character in column 22; a longer one (a CHARMM segment) goes to columns 73-76 instead
+      const chn = m.chains ? oneLine(m.chains[i]).replace(/\s+/g, '') : '', ic = m.insCodes ? oneLine(m.insCodes[i]).slice(0, 1) : '';
+      const c22 = chn.length === 1 ? chn : chn ? ' ' : 'A', seg = chn.length > 1 ? chn.slice(0, 4) : '';
+      L.push(rec + ix((i + 1) % 100000, 5) + ' ' + nm4 + ' ' + res.padStart(3).padEnd(4) + c22 + ix(rid, 4) + (ic || ' ') + '   ' +
+        fx(m.xyz[3 * i], 8, 3) + fx(m.xyz[3 * i + 1], 8, 3) + fx(m.xyz[3 * i + 2], 8, 3) + '  1.00  0.00      ' + seg.padEnd(4) +
         el.toUpperCase().padStart(2) + '  ');
     }
     L.push('END');
@@ -193,9 +268,25 @@
 
   function intOpt(v, def, what) {
     if (v === undefined || v === null || v === '') return def;
-    const n = Number(v);
-    if (!Number.isInteger(n)) throw new Error(what + ' must be an integer (got "' + v + '").');
+    // a number or the text of one ("1", "-2"); not true/false or a list, which Number() would turn into 1 or 0
+    const n = typeof v === 'number' ? v : typeof v === 'string' && /^\s*[+-]?\d+\s*$/.test(v) ? Number(v) : NaN;
+    if (!Number.isInteger(n) || Math.abs(n) > 999) throw new Error(what + ' must be an integer from -999 to 999 (got "' + v + '").');
     return n;
+  }
+  /** Solvent names go into input files and xtb's command line: letters, digits, spaces and , . + - only. */
+  function solventOpt(s) {
+    const t = oneLine(s);
+    if (t && !/^[A-Za-z0-9][A-Za-z0-9 ,.+-]*$/.test(t)) {
+      throw new Error('The solvent "' + t + '" has characters that cannot go into an input file: use letters, digits, spaces, commas, dots and hyphens (e.g. water, 1,2-dichloroethane, or a dielectric constant for MOPAC).');
+    }
+    return t;
+  }
+  /** Programs that take the method as one keyword: refuse extra words instead of dropping them. */
+  function oneMethod(j, program) {
+    const words = j.method.split(/\s+/).filter(Boolean);
+    if (words.length > 1) throw new Error(program + ' takes the method as one keyword ("' + words[0] + '"): put the rest ("' + words.slice(1).join(' ') + '") in Extra.');
+    if (!/^[A-Za-z0-9_+*(),.\/-]+$/.test(words[0] || '')) throw new Error('The method "' + j.method + '" has characters that ' + program + ' does not accept.');
+    return words[0];
   }
   /** A safe file name (without extension) from a job name: accents dropped, anything but letters, digits and
    *  _ . - turned into _, a trailing extension removed ("water.inp" -> "water"); def when nothing is left. */
@@ -232,9 +323,9 @@
       atoms, dummies, charge, mult, task, electrons,
       opt: task === 'opt' || task === 'optfreq', freq: task === 'freq' || task === 'optfreq',
       method: oneLine(m.method) || defMethod, basis: oneLine(m.basis) || defBasis,
-      nprocs: Math.max(1, Math.round(Number(m.nprocs) || 1)),
-      memoryMB: Number(m.memoryMB) > 0 ? Math.round(Number(m.memoryMB)) : 0,
-      title: oneLine(m.title), solvent: oneLine(m.solvent),
+      nprocs: Math.max(1, countOpt(m.nprocs, 'The number of processors')),
+      memoryMB: countOpt(m.memoryMB, 'The memory'),
+      title: oneLine(m.title), solvent: solventOpt(m.solvent),
       extra: m.extra === undefined || m.extra === null ? '' : String(m.extra).replace(/\r\n?/g, '\n').replace(/\s+$/, ''),
       parityOK: electrons >= unpaired && (((electrons - unpaired) % 2) + 2) % 2 === 0
     };
@@ -252,7 +343,7 @@
 
   function psi4(m) {
     const j = job(m, 'B3LYP', 'def2-SVP');
-    const name = methodHead(j.method).toLowerCase();
+    const name = oneMethod(j, 'Psi4').toLowerCase();
     const L = ['# ' + (j.title || 'BlueMolecule job')];
     if (j.memoryMB) L.push('memory ' + j.memoryMB + ' MB');
     if (j.nprocs > 1) L.push('set_num_threads(' + j.nprocs + ')');
@@ -281,7 +372,7 @@
     const sections = /^\s*\$/.test(j.extra) ? j.extra : '';
     const remExtra = j.extra && !sections ? j.extra.split('\n').map(s => s.trim()).filter(Boolean) : [];
     const rem = (jobtype, readGuess) => {
-      const R = [['JOBTYPE', jobtype], ['METHOD', methodHead(j.method).toLowerCase()]];
+      const R = [['JOBTYPE', jobtype], ['METHOD', oneMethod(j, 'Q-Chem').toLowerCase()]];
       if (needsBasis(j.method)) R.push(['BASIS', j.basis]);
       if (j.memoryMB) R.push(['MEM_TOTAL', j.memoryMB]);
       if (j.solvent) R.push(['SOLVENT_METHOD', 'PCM']);
@@ -291,7 +382,7 @@
     const tail = [];
     if (j.solvent) tail.push('', '$solvent', '   SolventName      ' + j.solvent, '$end');
     if (sections) tail.push('', sections);
-    const L = ['$comment', j.title || 'BlueMolecule job', '$end', '', '$molecule', j.charge + ' ' + j.mult];
+    const L = ['$comment', j.title.replace(/\$/g, '') || 'BlueMolecule job', '$end', '', '$molecule', j.charge + ' ' + j.mult];   // a $ would end the group
     for (const a of j.atoms) L.push('   ' + jobAtomLine(a));
     L.push('$end', '', ...rem(j.task === 'optfreq' ? 'opt' : j.task, false), ...tail);
     if (j.task === 'optfreq') L.push('', '@@@', '', '$molecule', '   read', '$end', '', ...rem('freq', true), ...tail);
@@ -313,7 +404,7 @@
 
   function nwchem(m) {
     const j = job(m, 'B3LYP', 'def2-SVP');
-    const lo = methodHead(j.method).toLowerCase();
+    const lo = oneMethod(j, 'NWChem').toLowerCase();
     const L = ['echo', 'start ' + fileBase(m.baseName || j.title, 'job'),
       'title "' + (j.title || 'BlueMolecule job').replace(/"/g, "'") + '"'];
     if (j.memoryMB) L.push('memory total ' + Math.max(1, Math.floor(j.memoryMB / j.nprocs)) + ' mb');
@@ -392,7 +483,7 @@
   }
   function gamessParts(m) {
     const j = job(m, 'B3LYP', '6-31G(d)');
-    const lo = methodHead(j.method).toLowerCase();
+    const lo = oneMethod(j, 'GAMESS').toLowerCase();
     const semi = /^(am1|pm3|mndo|rm1)$/.test(lo);
     const ctrl = ['SCFTYP=' + (j.mult > 1 ? 'UHF' : 'RHF'), 'RUNTYP=' + (j.opt ? 'OPTIMIZE' : j.freq ? 'HESSIAN' : 'ENERGY'),
       'ICHARG=' + j.charge, 'MULT=' + j.mult];
@@ -413,7 +504,7 @@
     if (j.freq && !semi && !(HF_RE.test(lo) && j.mult === 1)) L.push(...gamessGroup('FORCE', ['METHOD=SEMINUM']));
     if (j.solvent) L.push(...gamessGroup('PCM', ['SOLVNT=' + (GAMESS_SOLVENTS[solventKey(j.solvent)] || j.solvent.toUpperCase())]));
     if (j.extra) for (const s of j.extra.split('\n')) L.push(/^\s/.test(s) ? s : ' ' + s);   // groups start in column 2
-    L.push(' $DATA', (j.title || 'BlueMolecule job').slice(0, 80), 'C1');
+    L.push(' $DATA', (j.title.replace(/\$/g, '').trim() || 'BlueMolecule job').slice(0, 80), 'C1');   // a title "$END" would end $DATA
     for (const a of j.atoms) L.push(a.s.padEnd(3) + a.Z.toFixed(1).padStart(6) + F(a.p[0]) + F(a.p[1]) + F(a.p[2]));
     L.push(' $END');
     return { text: L.join('\n') + '\n', note, j };
@@ -442,13 +533,14 @@
       kw.push('EPS=' + eps);
     }
     if (j.extra) kw.push(j.extra.replace(/\s+/g, ' ').trim());
-    // One keyword line, or two joined by "+" (MOPAC then still reads two title lines).
+    // Up to three keyword lines of at most 80 characters, joined by "+" (MOPAC then still reads two title lines).
     const L = [];
     let line = '';
-    for (const k of kw) {
-      if (line && line.length + k.length + 1 > 78 && L.length === 0) { L.push(line + ' +'); line = ''; }
+    for (const k of kw.join(' ').split(/\s+/).filter(Boolean)) {
+      if (line && line.length + k.length + 1 > 78) { L.push(line + ' +'); line = ''; }
       line += (line ? ' ' : '') + k;
     }
+    if (L.length >= 3) throw new Error('The MOPAC keywords do not fit in three lines of 80 characters: shorten Extra.');
     L.push(line, j.title || 'BlueMolecule job', 'BlueMolecule: ' + { sp: 'single point', opt: 'geometry optimisation',
       freq: 'vibrational frequencies', optfreq: 'optimisation + frequencies' }[j.task]);
     const flag = j.task === 'sp' ? ' 0' : ' 1';
@@ -467,7 +559,7 @@
 
   function xtb(m) {
     const j = job(m, 'GFN2-xTB', '');
-    const lo = methodHead(j.method).toLowerCase().replace(/[^a-z0-9]/g, '');
+    const lo = oneMethod(j, 'xtb').toLowerCase().replace(/[^a-z0-9]/g, '');
     let gfn;
     if (lo === 'gfnff') gfn = ['--gfnff'];
     else {
@@ -496,7 +588,7 @@
   // ------------------------------------------------------------------ Molpro
   function molpro(m) {
     const j = job(m, 'B3LYP', 'cc-pVDZ');
-    const lo = methodHead(j.method).toLowerCase();
+    const lo = oneMethod(j, 'Molpro').toLowerCase();
     const safe = s => String(s).replace(/[,;!{}]/g, ' ').replace(/\s+/g, ' ').trim();
     const title = safe(j.title) || 'BlueMolecule job';
     const L = ['***,' + title];
@@ -690,7 +782,7 @@
     if ((c.Z.length > 999 || (bonds && bonds.length > 999)) && BM.structWriters && BM.structWriters.sdf) return molV3000(c);
     return mol({ Z: c.Z, xyz: c.xyz, bonds, title: c.title || '' });
   } });
-  registerSaveFormat({ id: 'pdb', name: 'Protein Data Bank', ext: 'pdb', write: c => pdb({ Z: c.Z, xyz: c.xyz, atomNames: c.atomNames, resNames: c.resNames, resIds: c.resIds, cell: c.cell }) });
+  registerSaveFormat({ id: 'pdb', name: 'Protein Data Bank', ext: 'pdb', write: c => pdb({ Z: c.Z, xyz: c.xyz, atomNames: c.atomNames, resNames: c.resNames, resIds: c.resIds, chains: c.chains, insCodes: c.insCodes, cell: c.cell }) });
   registerSaveFormat({ id: 'turbomole-coord', name: 'Turbomole coord (Bohr)', ext: 'coord', write: c => turbomole({ Z: c.Z, xyz: c.xyz }) });
   BM.saveFormats = SAVE;
   BM.registerSaveFormat = registerSaveFormat;
@@ -717,8 +809,14 @@
     return (s.slice(0, k) + 'E' + sign + (e.length < 2 ? '0' + e : e)).padStart(13);
   }
 
+  /** Throws unless every one of the first n values is a finite number. */
+  function allFinite(a, n, what) {
+    for (let k = 0; k < n; k++) if (typeof a[k] !== 'number' || !Number.isFinite(a[k])) throw new Error(what + ' has a value that is not a number (' + a[k] + ' at position ' + (k + 1) + ').');
+  }
+
   function molden(c) {
     if (!c || !c.Z || !c.xyz) throw new Error('Molden export needs a structure.');
+    BM.writerChecks.atoms(c);
     // the basis set and orbitals (an fchk file converted to Molden), when they belong to this geometry
     const orb = c.orbitalModel && BM.orbitals ? BM.orbitals.moldenSections(c.orbitalModel, c.Z, c.xyz) : null;
     const L = ['[Molden Format]', '[Title]', ' ' + (line1(c.title) || 'BlueMolecule'), orb ? '[Atoms] AU' : '[Atoms] Angs'];
@@ -731,8 +829,14 @@
     if (v && v.freqs && v.freqs.length && v.modes && v.modes.length) {
       let g = c.frames && c.frames[v.frameIndex];
       if (!g || !g.Z || 3 * g.Z.length !== v.modes[0].length) g = { Z: c.Z, xyz: c.xyz };
-      const N = g.Z.length, nm = Math.min(v.freqs.length, v.modes.length);
+      const N = g.Z.length, nm = v.freqs.length;
+      if (v.modes.length !== nm) throw new Error('The vibrations have ' + nm + ' frequencies but ' + v.modes.length + ' normal modes.');
       if (3 * N !== v.modes[0].length) throw new Error('The normal modes do not match the structure (' + N + ' atoms).');
+      allFinite(v.freqs, nm, 'A frequency');
+      for (let k = 0; k < nm; k++) {
+        if (!v.modes[k] || v.modes[k].length !== 3 * N) throw new Error('Normal mode ' + (k + 1) + ' does not match the structure (' + N + ' atoms).');
+        allFinite(v.modes[k], 3 * N, 'Normal mode ' + (k + 1));
+      }
       L.push('[FREQ]');
       for (let k = 0; k < nm; k++) L.push(fx(v.freqs[k], 14, 4));
       L.push('[FR-COORD]');
@@ -743,7 +847,8 @@
         const m = v.modes[k];
         for (let i = 0; i < N; i++) L.push(fx(m[3 * i], 14, 8) + fx(m[3 * i + 1], 14, 8) + fx(m[3 * i + 2], 14, 8));
       }
-      const fin = a => a && a.length >= nm && a.slice(0, nm).some(Number.isFinite);
+      // intensities only when every mode has one (a missing value is not written as 0)
+      const fin = a => a && a.length >= nm && Array.from(a).slice(0, nm).every(Number.isFinite);
       if (fin(v.ir)) {
         L.push('[INT]');
         for (let k = 0; k < nm; k++) L.push(fx(v.ir[k], 14, 4) + (fin(v.raman) ? fx(v.raman[k], 14, 4) : ''));
@@ -757,9 +862,16 @@
     const v = c && c.volume;
     if (!v || !v.data || !v.dims || !v.axes || !v.origin) throw new Error('There is no volume (cube) data to save.');
     const [nx, ny, nz] = v.dims;
-    if (v.data.length < nx * ny * nz) throw new Error('Volume data are shorter than the grid.');
+    if (v.dims.length !== 3 || ![nx, ny, nz].every(n => Number.isInteger(n) && n > 0)) throw new Error('The grid needs three positive whole numbers of points (got ' + Array.from(v.dims).join(' × ') + ').');
+    if (v.data.length !== nx * ny * nz) throw new Error('The grid has ' + nx * ny * nz + ' points but ' + v.data.length + ' values.');
+    if (v.axes.length !== 3 || v.axes.some(a => !a || a.length !== 3)) throw new Error('The grid needs three axis vectors.');
+    allFinite(v.origin, 3, 'The grid origin');
+    v.axes.forEach((a, k) => allFinite(a, 3, 'Grid axis ' + (k + 1)));
+    allFinite(v.data, v.data.length, 'The grid');
+    if (c.Z && c.Z.length) BM.writerChecks.atoms(c);
     const Z = c.Z || [], X = c.xyz || [];
-    const mo = v.mo !== undefined && v.mo !== null && Number.isFinite(+v.mo);
+    const mo = v.mo !== undefined && v.mo !== null;
+    if (mo && !(Number.isInteger(+v.mo) && +v.mo > 0)) throw new Error('The orbital number of the grid must be a positive whole number (got ' + v.mo + ').');
     const f12 = x => fx(x, 12, 6);
     const L = [line1(v.name || c.title) || 'BlueMolecule volume', line1((v.kind || 'volume') + ' grid written by BlueMolecule, lengths in Bohr')];
     L.push(ix(mo ? -Z.length : Z.length, 5) + f12(v.origin[0] / BOHR) + f12(v.origin[1] / BOHR) + f12(v.origin[2] / BOHR));

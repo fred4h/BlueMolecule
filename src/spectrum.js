@@ -42,13 +42,15 @@
 
   function raman(vib, o) {
     const sx = [], sy = [], ids = [];
-    const nu0 = 1e7 / (o.laser || 532);
-    const T = o.temperature || 298.15;
+    // a laser wavelength or a temperature of 0 or less has no meaning: the defaults are used instead
+    const nu0 = 1e7 / (o.laser > 0 ? o.laser : 532);
+    const T = o.temperature > 0 ? o.temperature : 298.15;
     vib.freqs.forEach((f, i) => {
       if (!(f > 0) || !vib.raman || !isFinite(vib.raman[i])) return;
       const nu = f * o.scale;
       let y = vib.raman[i];
-      if (o.yMode === 'intensity') y = Math.pow(nu0 - nu, 4) * y / (nu * (1 - Math.exp(-HC_K * nu / T)));
+      // a mode at or above the laser wavenumber cannot be Stokes-scattered: no intensity
+      if (o.yMode === 'intensity') y = nu >= nu0 ? 0 : Math.pow(nu0 - nu, 4) * y / (nu * (1 - Math.exp(-HC_K * nu / T)));
       sx.push(nu); sy.push(y); ids.push(i);
     });
     const curve = broaden(sx, sy, o);

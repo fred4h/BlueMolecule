@@ -75,10 +75,14 @@
     const c = dot(a, b) / (norm(a) * norm(b));
     return Math.acos(Math.max(-1, Math.min(1, c))) * DEG;
   }
-  /** IUPAC-signed dihedral i-j-k-l in degrees (-180, 180]. */
+  /** IUPAC-signed dihedral i-j-k-l in degrees (-180, 180]; NaN when it is not defined (j and k coincide, or i or l
+   *  lies on the j-k line), as angle() is NaN for coincident atoms. */
   function dihedral(xyz, i, j, k, l) {
-    const b0 = vec(xyz, j, i), b1 = unit(vec(xyz, j, k)), b2 = vec(xyz, k, l);
+    const bjk = vec(xyz, j, k);
+    if (norm(bjk) < 1e-8) return NaN;
+    const b0 = vec(xyz, j, i), b1 = unit(bjk), b2 = vec(xyz, k, l);
     const v = sub(b0, scale(b1, dot(b0, b1))), w = sub(b2, scale(b1, dot(b2, b1)));
+    if (norm(v) < 1e-6 || norm(w) < 1e-6) return NaN;
     const x = dot(v, w), y = dot(cross(b1, v), w);
     return Math.atan2(y, x) * DEG;
   }
@@ -100,7 +104,9 @@
     return { atoms: list, ring };
   }
 
+  /** Rotates atoms about an axis through origin; a zero-length axis has no direction, so nothing moves. */
   function rotateAtoms(xyz, atoms, origin, axis, theta) {
+    if (!(norm(axis) > 1e-12) || !Number.isFinite(theta)) return;
     const a = unit(axis), c = Math.cos(theta), s = Math.sin(theta);
     for (const p of atoms) {
       const v = [xyz[3 * p] - origin[0], xyz[3 * p + 1] - origin[1], xyz[3 * p + 2] - origin[2]];
@@ -134,7 +140,9 @@
   }
 
   function setAngle(xyz0, bonds, i, j, k, targetDeg) {
+    if (!(targetDeg >= 0 && targetDeg <= 180)) throw new Error('The angle must be between 0 and 180°.');
     const xyz = Float64Array.from(xyz0);
+    if (dist(xyz, i, j) < 1e-8 || dist(xyz, k, j) < 1e-8) throw new Error('The middle atom coincides with another one, so the angle is not defined.');
     const adj = adjacency(xyz.length / 3, bonds);
     const cur = angle(xyz, i, j, k);
     let n = cross(vec(xyz, j, i), vec(xyz, j, k));
@@ -150,7 +158,10 @@
   }
 
   function setDihedral(xyz0, bonds, i, j, k, l, targetDeg) {
+    if (!Number.isFinite(targetDeg)) throw new Error('The dihedral must be a number of degrees.');
     const xyz = Float64Array.from(xyz0);
+    if (dist(xyz, j, k) < 1e-8) throw new Error('The two middle atoms coincide, so the dihedral is not defined.');
+    if (Number.isNaN(dihedral(xyz, i, j, k, l))) throw new Error('Three of the atoms are in a line (or two coincide), so the dihedral is not defined.');
     const adj = adjacency(xyz.length / 3, bonds);
     const sk = side(adj, k, j), sj = side(adj, j, k);
     if (sk.ring || sj.ring) throw new Error('The central bond is part of a ring, so the dihedral cannot be changed by a rigid rotation.');
@@ -177,7 +188,8 @@
     });
     return syms.map(([s, c]) => s + (c > 1 ? c : '')).join('');
   }
-  function molWeight(Z) { let m = 0; for (const z of Z) if (z > 0) m += el.mass[z]; return m; }
+  /** Molecular weight; dummies and atomic numbers outside the element table add nothing. */
+  function molWeight(Z) { let m = 0; for (const z of Z) if (z > 0 && Number.isFinite(el.mass[z])) m += el.mass[z]; return m; }
 
   function bounds(xyz, Z, onlyVisible) {
     let cx = 0, cy = 0, cz = 0, cnt = 0;
@@ -197,6 +209,7 @@
 
   /** Displacement vector scaled so the largest atomic displacement equals `amp` Å. */
   function normalizedMode(mode, amp) {
+    if (mode.length % 3) throw new Error('A normal mode needs three numbers per atom (got ' + mode.length + ').');
     let m = 0;
     for (let i = 0; i < mode.length; i += 3) {
       const d = Math.hypot(mode[i], mode[i + 1], mode[i + 2]);

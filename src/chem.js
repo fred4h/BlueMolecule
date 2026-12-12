@@ -501,6 +501,24 @@
       const v = smallestAtLeast(SMILES_VAL[at.Z], bsum);
       at.hCount = v === undefined ? 0 : v - bsum;
     }
+    // ---- valences: more bonds (with the atom's hydrogens) than the element allows is an error, not a structure
+    // (charge-aware for bracket atoms: [NH4+] and [PF6-] are fine, [CH5] and pentavalent carbon are not; metals any)
+    for (let a = 0; a < n; a++) {
+      const at = atoms[a];
+      if (!(at.Z > 0)) continue;
+      // bonds to metals are coordinate bonds and do not count (cisplatin: Cl[Pt](Cl)([NH3])[NH3])
+      let bsum = at.hCount || 0;
+      for (const b of incident[a]) { const o = b.a === a ? b.b : b.a; if (!isMetal(atoms[o].Z)) bsum += b.order; }
+      // (organic-subset atoms: also the SMILES valences, so that nitro written as N(=O)=O stays valid)
+      const list = valenceList(at.Z, at.charge);
+      if (!list || !list.length) continue;
+      const max = Math.max(...list, ...(at.bracket ? [] : SMILES_VAL[at.Z] || []));
+      if (bsum > max + 1e-9) {
+        const s = EL().symbol(at.Z);
+        throw new Error('SMILES "' + src + '": atom ' + (a + 1) + ' (' + s + (at.charge ? (at.charge > 0 ? '+' : '') + at.charge : '') + ') has ' + bsum +
+          ' bonds' + (at.hCount ? ' counting its hydrogens' : '') + ', more than ' + s + ' can have (' + max + ').');
+      }
+    }
     // ---- stereo: double bonds from '/' and '\'
     const doubleBonds = [];
     for (const db of bonds) {
@@ -1030,6 +1048,9 @@
         const r1 = idealBondLength(Z[a], Z[b], 1), r2 = idealBondLength(Z[a], Z[b], 2);
         if (d > r1 + 0.12) return;
         score = (d - r2) / (r1 - r2);
+        // a terminal atom whose only bond has a single-bond length has no pi bond: without hydrogens in the file,
+        // the C of nitromethane (C–N 1.47 Å) is a methyl group, not C=N
+        if (score > 0.8 && (deg[a] === 1 || deg[b] === 1)) return;
       }
       cand.push({ k, a, b, score });
     });
@@ -1564,7 +1585,7 @@
       const r = pb.ref;
       const ids = [r.x, pb.j, pb.k, r.y].map(v => loc.get(v));
       if (ids.some(v => v === undefined)) continue;
-      const dh = x => Math.abs(BM.geom ? BM.geom.dihedral(x, ids[0], ids[1], ids[2], ids[3]) : 0);
+      const dh = x => Math.abs(BM.geom ? BM.geom.dihedral(x, ids[0], ids[1], ids[2], ids[3]) || 0 : 0);   // NaN (not defined) counts as 0
       if ((dh(before) < 90) !== (dh(after) < 90)) return false;
     }
     return true;

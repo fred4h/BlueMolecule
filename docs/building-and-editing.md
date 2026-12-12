@@ -112,9 +112,10 @@ to optimise, and are not conformational energies. Ring conformations (chair and 
 
 For a structure with a unit cell (CIF, POSCAR, Quantum ESPRESSO, CP2K, XSF and the other periodic formats), the
 section shows the lattice parameters and:
-- **Supercell**: repeats the cell along a, b and c.
+- **Supercell**: repeats the cell along a, b and c (up to 50 times each); the bonds are then found again from the
+  distances, so the copies are bonded to each other.
 - **Make slab**: a surface slab of the (h k l) lattice planes:
-  - **layers**: how many times the oriented cell is repeated along the normal;
+  - **layers**: how many times the oriented cell is repeated along the normal (1 to 100);
   - **vacuum**: the gap between the slab and its periodic image, in Å;
   - **shift**: moves the termination by a fraction of a layer.
 

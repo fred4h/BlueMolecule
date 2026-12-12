@@ -242,14 +242,15 @@ static class BlueMoleculeLauncher
         return sb.ToString();
     }
 
-    /// <summary>Launch pages older than a day are no longer needed (a reload within a day still works).</summary>
+    /// <summary>Launch pages hold copies of the opened files: they are removed an hour after they were written, at the
+    /// next start (a reload of the window within that hour still works).</summary>
     static void RemoveOldPages(string dir)
     {
         try
         {
             foreach (string f in Directory.GetFiles(dir, "launch-*.html"))
             {
-                try { if (File.GetLastWriteTime(f) < DateTime.Now.AddDays(-1)) File.Delete(f); }
+                try { if (File.GetLastWriteTime(f) < DateTime.Now.AddHours(-1)) File.Delete(f); }
                 catch (Exception) { }
             }
         }

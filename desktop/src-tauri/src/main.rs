@@ -295,8 +295,18 @@ fn option_ok(o: &str) -> bool {
         && !["-O", "-o", "-i", "-m", "-L", "-H", "-V"].iter().any(|b| o.starts_with(b))
 }
 
+/// A file that can be run: on Unix it needs an execute bit (a plain file named obabel earlier in the search
+/// order must not hide the real program); Windows has no such bit.
 fn executable(p: &Path) -> bool {
-    p.is_file()
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        p.metadata().map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        p.is_file()
+    }
 }
 
 fn find_obabel() -> Option<PathBuf> {
@@ -544,8 +554,10 @@ fn main() {
                 .disable_drag_drop_handler() // files dropped on the window reach the page, as in a browser
                 .initialization_script(&init)
                 .on_navigation(move |url| {
-                    // the page itself: tauri://localhost (macOS, Linux) or http://tauri.localhost (Windows)
-                    let local = matches!(url.scheme(), "tauri" | "asset" | "about" | "blob" | "data")
+                    // the page itself: tauri://localhost (macOS, Linux) or http://tauri.localhost (Windows). data: and
+                    // blob: pages never replace the viewer (the Qt and macOS hosts refuse them too): the viewer only uses
+                    // blob: URLs for downloads and images, which are not navigations of the window
+                    let local = matches!(url.scheme(), "tauri" | "asset" | "about")
                         || (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost"));
                     if !local && matches!(url.scheme(), "http" | "https" | "mailto") {
                         use tauri_plugin_opener::OpenerExt;

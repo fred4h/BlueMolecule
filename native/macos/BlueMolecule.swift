@@ -433,11 +433,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         return scheme == "http" || scheme == "https" || scheme == "mailto"
     }
 
+    /// The proposed name of a save panel, cleaned as the other hosts do (Tauri's safe_name): the last path
+    /// component, without control characters or <>:"|?*, at most 200 characters; "untitled" when nothing, "." or
+    /// ".." is left.
     private func safeFileName(_ name: String) -> String {
-        let cleaned = name.replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty ? "untitled" : cleaned
+        let base = name.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
+        let banned = CharacterSet(charactersIn: "<>:\"|?*").union(.controlCharacters)
+        var scalars = String.UnicodeScalarView()
+        for u in base.unicodeScalars where !banned.contains(u) { scalars.append(u) }
+        let kept = String(String(scalars).prefix(200)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return kept.isEmpty || kept == "." || kept == ".." ? "untitled" : kept
     }
 
     private func showAlert(_ title: String, _ text: String) {

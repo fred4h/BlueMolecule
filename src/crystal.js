@@ -173,6 +173,7 @@
     const rot = v => [dot(v, e1), dot(v, e2), dot(v, e3)];
     const R1 = rot(A1), R2 = rot(A2), R3 = rot(A3);
     const Z = [], xyz = [], map = [];
+    if (one.Z.length * layers > 2e6) throw new Error('That slab would have ' + (one.Z.length * layers).toLocaleString('en') + ' atoms (at most 2,000,000).');
     for (let L = 0; L < layers; L++) {
       for (let p = 0; p < nat; p++) {
         const fz = f[3 * p + 2] + L;

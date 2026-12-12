@@ -180,6 +180,11 @@
   const unk = s => s === undefined || s === null || s === '?' || s === '.';
   const cifNum = s => (unk(s) ? NaN : num(String(s).replace(/\(\d*\)\s*$/, '')));
   function cifLoop(blk, names) { for (const lp of blk.loops) for (const n of names) if (lp.tags.indexOf(n) >= 0) return lp; return null; }
+  /** A loop whose values do not fill its last row was cut: that row is not read, and the warning says so. */
+  function loopComplete(lp, ds) {
+    const w = lp.tags.length, rest = lp.vals.length % w;
+    if (rest) ds.warnings.push('The atom_site loop is incomplete: its last row has ' + rest + ' of ' + w + ' values and was not read.');
+  }
   function cifCol(lp, names) {
     if (!lp) return null;
     for (const n of names) {
@@ -271,11 +276,12 @@
     const cart = !fx;
     if (cart) { fx = C('cartn_x'); fy = C('cartn_y'); fz = C('cartn_z'); }
     if (!fx || !fy || !fz) throw err('The atom_site loop has no coordinates.');
+    loopComplete(lp, ds);
     const cell = [a, b, c].every(v => v > 0) ? cellFromParams(a, b, c, ang('alpha'), ang('beta'), ang('gamma')) : null;
     if (!cell && !cart) throw err('Fractional coordinates need _cell_length_a, _b and _c.');
     const inv = cell ? inv3(cell) : null;
     const sites = [];
-    let unknown = 0, partial = 0;
+    let unknown = 0, partial = 0, badOcc = 0;
     for (let r = 0; r < fx.length; r++) {
       if (calc && /^dum/i.test(calc[r] || '')) continue;
       let p = [cifNum(fx[r]), cifNum(fy[r]), cifNum(fz[r])];
@@ -285,10 +291,12 @@
       if (z < 0 && label) z = zOf(label[r]);
       if (z < 0) { unknown++; z = 0; }
       const o = occ ? cifNum(occ[r]) : 1;
-      if (Number.isFinite(o) && o < 0.999) partial++;
+      if (Number.isFinite(o) && (o < 0 || o > 1.001)) badOcc++;   // not a fraction: shown as read, with a warning
+      else if (Number.isFinite(o) && o < 0.999) partial++;
       sites.push({ z, f: p, label: label ? label[r] : (type ? type[r] : ''), occ: Number.isFinite(o) ? o : 1 });
     }
     if (!sites.length) throw err('No atom sites with valid coordinates.');
+    if (badOcc) ds.warnings.push(badOcc + ' site(s) have an occupancy below 0 or above 1, which is not a fraction; the file may be damaged.');
     const sg = cifTag(blk, ['_symmetry_space_group_name_h-m', '_space_group_name_h-m_alt', '_symmetry.space_group_name_h-m', '_space_group.name_h-m_alt']);
     if (!unk(sg)) ds.meta.spaceGroup = String(sg).trim();
     const opStr = cifCol(cifLoop(blk, SYMOP_TAGS), SYMOP_TAGS) || [];
@@ -321,34 +329,40 @@
     const C = n => cifCol(lp, ['_atom_site.' + n]);
     const X = C('cartn_x'), Y = C('cartn_y'), W = C('cartn_z');
     if (!X || !Y || !W) throw err('The atom_site loop has no Cartn_x/y/z columns.');
+    loopComplete(lp, ds);
     const type = C('type_symbol'), latom = C('label_atom_id'), aatom = C('auth_atom_id'), lcomp = C('label_comp_id'),
       acomp = C('auth_comp_id'), lasym = C('label_asym_id'), aasym = C('auth_asym_id'), lseq = C('label_seq_id'),
-      aseq = C('auth_seq_id'), alt = C('label_alt_id'), model = C('pdbx_pdb_model_num'), ins = C('pdbx_pdb_ins_code');
+      aseq = C('auth_seq_id'), alt = C('label_alt_id'), model = C('pdbx_pdb_model_num'), ins = C('pdbx_pdb_ins_code'), occ = C('occupancy');
     const pick = (p, q, r) => (p && !unk(p[r]) ? p[r] : (q && !unk(q[r]) ? q[r] : ''));
     const models = [], byId = new Map();
     let unknown = 0, altSkipped = 0;
     for (let r = 0; r < X.length; r++) {
       const mid = model ? model[r] : '1';
       let M = byId.get(mid);
-      if (!M) { M = { Z: [], xyz: [], names: [], res: [], ids: [], ch: [], firstAlt: new Map() }; byId.set(mid, M); models.push(M); }
+      if (!M) { M = { Z: [], xyz: [], names: [], res: [], ids: [], ch: [], alt: [], ic: [], oc: [] }; byId.set(mid, M); models.push(M); }
       const an = pick(aatom, latom, r), rn = pick(acomp, lcomp, r), ch = pick(aasym, lasym, r), rs = pick(aseq, lseq, r);
-      if (alt && !unk(alt[r])) {                       // keep the first alternate location of each residue
-        const key = ch + '|' + rs + '|' + (ins && !unk(ins[r]) ? ins[r] : '');
-        const fa = M.firstAlt.get(key);
-        if (fa === undefined) M.firstAlt.set(key, alt[r]);
-        else if (fa !== alt[r]) { altSkipped++; continue; }
-      }
       const x = num(X[r]), y = num(Y[r]), z = num(W[r]);
       if (!Number.isFinite(x + y + z)) continue;
       let el = type && !unk(type[r]) ? zOf(type[r]) : -1;
       if (el < 0) el = zFromName(an, rn);
       if (el < 0) { unknown++; el = 0; }
       M.Z.push(el); M.xyz.push(x, y, z); M.names.push(an); M.res.push(rn); M.ids.push(parseInt(rs, 10) || 0); M.ch.push(ch);
+      M.alt.push(alt && !unk(alt[r]) ? String(alt[r]) : ''); M.ic.push(ins && !unk(ins[r]) ? String(ins[r]) : ''); M.oc.push(occ ? num(occ[r]) : 1);
     }
     if (!models.length || !models[0].Z.length) throw err('The atom_site loop holds no atoms.');
     models.forEach((M, k) => {
+      // alternate locations: one conformer per residue, the one with the highest occupancy (parsers.js)
+      if (M.alt.some(Boolean)) {
+        const { keep, skipped } = BM.pickAltLocs({ n: M.Z.length, res: i => M.ch[i] + '|' + M.ids[i] + '|' + M.ic[i], atom: i => M.names[i],
+          resName: i => M.res[i], alt: i => M.alt[i], occ: i => M.oc[i] });
+        const take = a => keep.map(i => a[i]), xyz = [];
+        for (const i of keep) xyz.push(M.xyz[3 * i], M.xyz[3 * i + 1], M.xyz[3 * i + 2]);
+        M = { Z: take(M.Z), xyz, names: take(M.names), res: take(M.res), ids: take(M.ids), ch: take(M.ch), ic: take(M.ic) };
+        altSkipped += skipped;
+      }
       const f = newFrame(M.Z, M.xyz);
       f.atomNames = M.names; f.resNames = M.res; f.resIds = M.ids; f.chains = M.ch;
+      if (M.ic.some(Boolean)) f.insCodes = M.ic;
       if (models.length > 1) f.label = 'Model ' + (k + 1);
       ds.frames.push(f);
     });
@@ -371,7 +385,7 @@
     range(cifLoop(blk, ['_struct_conf.conf_type_id']), '_struct_conf.', 'helix', /^HELX/i);
     range(cifLoop(blk, ['_struct_sheet_range.sheet_id', '_struct_sheet_range.beg_auth_seq_id']), '_struct_sheet_range.', 'sheet', null);
     if (ssl.length) ds.secondaryStructure = ssl;
-    if (altSkipped) ds.warnings.push('Alternate locations: the first one of each residue is shown (' + altSkipped + ' atom record(s) skipped).');
+    if (altSkipped) ds.warnings.push('Alternate locations: the one with the highest occupancy is shown for each residue (' + altSkipped + ' atom record(s) skipped).');
     if (unknown) ds.warnings.push(unknown + ' atom(s) with an unrecognised element are shown as dummy atoms.');
   }
 
@@ -636,15 +650,29 @@
       if (cell && !goodCell(cell)) cell = null;
     }
     const co = A.coords || {};
-    const toCart = fr => { const out = new Float64Array(3 * n); for (let i = 0; i < n; i++) out.set(f2c(cell, +fr[3 * i], +fr[3 * i + 1], +fr[3 * i + 2]), 3 * i); return out; };
+    // coordinates must be numbers: a null (or text) is refused, not read as 0
+    const nums = (a, what, per) => {
+      const out = new Float64Array(a.length);
+      for (let k = 0; k < a.length; k++) {
+        const v = a[k];
+        if (v === null || v === '' || typeof v === 'boolean' || typeof v === 'object' || !Number.isFinite(Number(v))) {
+          throw err(what + ' of atom ' + (Math.floor(k / per) + 1) + ' is ' + JSON.stringify(v) + ', not a number.');
+        }
+        out[k] = Number(v);
+      }
+      return out;
+    };
+    const toCart = fr => { const out = new Float64Array(3 * n); for (let i = 0; i < n; i++) out.set(f2c(cell, fr[3 * i], fr[3 * i + 1], fr[3 * i + 2]), 3 * i); return out; };
     const sets = [];
-    if (Array.isArray(co['3dSets']) && co['3dSets'].length) for (const s of co['3dSets']) sets.push(Float64Array.from(s, Number));
-    else if (Array.isArray(co['3d'])) sets.push(Float64Array.from(co['3d'], Number));
-    else if (Array.isArray(co['3dFractional']) && cell) sets.push(toCart(co['3dFractional']));
-    else if (Array.isArray(co['2d'])) { const p = new Float64Array(3 * n); for (let i = 0; i < n; i++) { p[3 * i] = +co['2d'][2 * i]; p[3 * i + 1] = +co['2d'][2 * i + 1]; } sets.push(p); ds.warnings.push('Only 2D coordinates are present (z = 0).'); }
+    if (Array.isArray(co['3dSets']) && co['3dSets'].length) for (const s of co['3dSets']) sets.push(nums(s, 'A coordinate (3dSets)', 3));
+    else if (Array.isArray(co['3d'])) sets.push(nums(co['3d'], 'A coordinate', 3));
+    else if (Array.isArray(co['3dFractional']) && cell) sets.push(toCart(nums(co['3dFractional'], 'A fractional coordinate', 3)));
+    else if (Array.isArray(co['2d'])) { const q = nums(co['2d'], 'A 2D coordinate', 2), p = new Float64Array(3 * n); for (let i = 0; i < n; i++) { p[3 * i] = q[2 * i]; p[3 * i + 1] = q[2 * i + 1]; } sets.push(p); ds.warnings.push('Only 2D coordinates are present (z = 0).'); }
     if (!sets.length) throw err('No atoms.coords.3d (or 3dFractional with a unitCell) array.');
     const labels = Array.isArray(A.labels) && A.labels.length === n ? A.labels.map(String) : null;
     const fcs = Array.isArray(A.formalCharges) && A.formalCharges.length === n ? A.formalCharges.map(q => +q || 0) : null;
+    if (fcs && A.formalCharges.some(q => q !== null && !Number.isInteger(+q))) ds.warnings.push('Some formal charges are not whole numbers; they are read as 0.');
+    if (fcs) fcs.forEach((q, i) => { if (!Number.isInteger(q)) fcs[i] = 0; });
     let resN = null, resI = null, resC = null, names = labels;
     if (Array.isArray(J.residues)) {
       resN = new Array(n).fill(''); resI = new Array(n).fill(0); resC = new Array(n).fill('');
@@ -1431,8 +1459,13 @@
     for (; i < L.length; i++) if (/!NBOND/.test(L[i])) break;
     if (i < L.length) {
       const nb = parseInt(tok(L[i])[0], 10), ints = [];
-      for (i++; i < L.length && ints.length < 2 * nb; i++) for (const x of tok(L[i])) { if (!isInt(x)) break; ints.push(parseInt(x, 10)); }
-      for (let k = 0; k + 1 < ints.length; k += 2) if (ints[k] >= 1 && ints[k + 1] >= 1 && ints[k] <= n && ints[k + 1] <= n) bonds.push([ints[k] - 1, ints[k + 1] - 1, 1]);
+      // the pairs end at the next section header ("… !NTHETA"): a truncated section must not take its numbers
+      read: for (i++; i < L.length && ints.length < 2 * nb; i++) {
+        if (L[i].indexOf('!') >= 0) break;
+        for (const x of tok(L[i])) { if (!isInt(x)) break read; ints.push(parseInt(x, 10)); if (ints.length === 2 * nb) break; }
+      }
+      if (ints.length < 2 * nb) ds.warnings.push('The bond section announces ' + nb + ' bonds but holds ' + Math.floor(ints.length / 2) + '.');
+      for (let k = 0; k + 1 < ints.length; k += 2) if (ints[k] >= 1 && ints[k + 1] >= 1 && ints[k] <= n && ints[k + 1] <= n && ints[k] !== ints[k + 1]) bonds.push([ints[k] - 1, ints[k + 1] - 1, 1]);
     }
     const f = newFrame(Z, new Float64Array(3 * n));
     f.atomNames = names; f.resNames = res; f.resIds = rid; f.chains = seg;
@@ -1574,7 +1607,17 @@
       const base = w >= 8 && rows.every(t => t.slice(-3).every(isInt)) ? w - 3 : w;
       if (base === 5) style = 'atomic';
       else if (base === 7) style = 'full';
-      else if (base === 6) style = rows.some(t => /[.eE]/.test(t[2])) ? 'charge' : 'molecular';
+      else if (base === 6) {
+        // "id type q x y z" (charge) or "id mol type x y z" (molecular): a third column that is not a type id
+        // (a decimal number, or 0 or less) is a charge; with whole numbers, the Masses entries decide
+        if (rows.some(t => !isInt(t[2]) || parseInt(t[2], 10) < 1)) style = 'charge';
+        else {
+          const known = v => masses[labelId[v] || v] !== undefined;
+          const asCharge = rows.every(t => known(t[1])), asMol = rows.every(t => known(t[2]));
+          style = asCharge && !asMol ? 'charge' : 'molecular';
+          if (asCharge === asMol) ds.warnings.push('The Atoms section has 6 columns of whole numbers: read as atom style "' + style + '" (add "# charge" after "Atoms" if the third column holds charges).');
+        }
+      }
       else throw err('Cannot tell the atom style of the Atoms section (' + w + ' columns); add a "# style" comment.');
     }
     const lay = LMP_STYLE[style];
