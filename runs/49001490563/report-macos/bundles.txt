@@ -1,5 +1,5 @@
 ## files
--rw-r--r--@ 1 runner  staff  4945498 Nov 17 22:02 desktop/src-tauri/target/release/bundle/dmg/BlueMolecule_2.0.0_aarch64.dmg
+-rw-r--r--@ 1 runner  staff  5058728 Dec 12 17:07 desktop/src-tauri/target/release/bundle/dmg/BlueMolecule_2.6.4_aarch64.dmg
 ## desktop/src-tauri/target/release/bundle/macos/BlueMolecule.app/Contents/Info.plist
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -20,9 +20,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.0.0</string>
+	<string>2.6.4</string>
 	<key>CFBundleVersion</key>
-	<string>2.0.0</string>
+	<string>2.6.4</string>
 	<key>CSResourcesFileMapped</key>
 	<true/>
 	<key>LSApplicationCategoryType</key>
@@ -215,14 +215,14 @@
 	<string>Copyright (c) 2026 Frederico Henrique Do. C. R. Ferreira. MIT License.</string>
 </dict>
 </plist>total 12424
-drwxr-xr-x   11 runner  staff      352 Nov 17 22:02 .
-drwxr-xr-x    5 runner  staff      160 Nov 17 22:01 ..
--rw-r--r--    1 runner  staff        0 Nov 17 22:01 .cargo-artifact-lock
--rw-r--r--    1 runner  staff        0 Nov 17 22:01 .cargo-build-lock
--rw-r--r--    1 runner  staff        0 Nov 17 22:01 .cargo-lock
--rwxr-xr-x    1 runner  staff  5741408 Nov 17 22:02 bluemolecule
--rw-r--r--    1 runner  staff     1031 Nov 17 22:02 bluemolecule.d
-drwxr-xr-x  299 runner  staff     9568 Nov 17 22:01 build
-drwxr-xr-x    5 runner  staff      160 Nov 17 22:02 bundle
-drwxr-xr-x    2 runner  staff       64 Nov 17 22:01 examples
-drwxr-xr-x    2 runner  staff       64 Nov 17 22:01 incremental
+drwxr-xr-x   11 runner  staff      352 Dec 12 17:06 .
+drwxr-xr-x@   5 runner  staff      160 Dec 12 17:06 ..
+-rw-r--r--    1 runner  staff        0 Dec 12 17:05 .cargo-artifact-lock
+-rw-r--r--    1 runner  staff        0 Dec 12 17:05 .cargo-build-lock
+-rw-r--r--    1 runner  staff        0 Dec 12 17:05 .cargo-lock
+-rwxr-xr-x    1 runner  staff  5856992 Dec 12 17:07 bluemolecule
+-rw-r--r--    1 runner  staff     1031 Dec 12 17:06 bluemolecule.d
+drwxr-xr-x  299 runner  staff     9568 Dec 12 17:05 build
+drwxr-xr-x    5 runner  staff      160 Dec 12 17:06 bundle
+drwxr-xr-x    2 runner  staff       64 Dec 12 17:05 examples
+drwxr-xr-x    2 runner  staff       64 Dec 12 17:05 incremental
