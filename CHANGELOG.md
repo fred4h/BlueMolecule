@@ -3,6 +3,89 @@
 BlueMolecule is [vibe-coded](docs/vibe-coding.md). Each version below was written by an AI assistant from the
 author's requests and bug reports.
 
+## 2.6.4 (December 2026): fixes from two testers' reports
+
+Two testers' reports, filed as GitHub issues #46 and #47, were checked against 2.6.3; these are the fixes.
+
+**Editing**
+- Setting an angle when the middle atom sits on another atom wrote "NaN" coordinates, and setting a dihedral whose
+  two middle atoms coincide pulled atoms together without a word. Both are now refused with a message, as setting a
+  distance already was; so is an angle outside 0–180° (200° gave 160°).
+- A dihedral that is not defined (atoms in a line, or on top of each other) showed as 0.00°; it now says "not defined".
+- Undo brings back the frozen atoms of that moment: after deleting atoms, the frozen flag stayed on the wrong atom
+  and went into exported inputs.
+- Editing a PDB structure dropped its chain IDs; they are kept now (insertion codes too), also through undo.
+- Changing an element renames the atom (N1 → O1), so an exported PDB no longer says N in one column and O in another.
+- **Displace along the selected mode** is now an ordinary edit: undo takes it back, it clears redo, and the new
+  geometry keeps atom names, chains and the cell.
+- **Supercell** copied only the bonds inside each copy (each Si of diamond kept one bond); the bonds of the
+  supercell are now found again, so the copies are bonded to each other.
+- Slab layers, supercell repeats, box margins and conformer limits are held to their fields' limits (2000 layers made
+  16,000 atoms), and a slab is limited to 2,000,000 atoms like a supercell.
+
+**Opening files**
+- A GRO file with a negative atom count froze the app. GRO and XYZ files with 0 or fewer atoms are now refused; inside
+  a trajectory, a frame without atoms is skipped with a warning.
+- XYZ coordinates written as NaN or Infinity give an error that names the atom.
+- PDB alternate locations were all kept (two copies of the atom). Now one conformer is shown per residue, the one with
+  the highest occupancy, with a warning. mmCIF follows the same rule; it used to drop atoms listed only under another
+  location. Insertion codes are read and written, so residues 52A and 52B are two residues.
+- Molfile and SDF formal charges (`M  CHG`, V3000 `CHG=`, the old charge column) are read, so charged structures saved
+  by BlueMolecule come back with their charges; query bond types are reported. Formal charges from Molfiles, CML and
+  CJSON files now reach editing and saving (they were reset to 0).
+- Molpro Mulliken charges became zeros when the geometry had dummy atoms.
+- LAMMPS data files whose charges are whole numbers were read as molecular style, with the wrong elements.
+- A truncated PSF bond list took numbers from the next section, giving bonds (and self-bonds) that do not exist.
+- CIF: a cut atom_site loop and occupancies outside 0–1 are reported. CJSON: `null` coordinates are refused instead
+  of read as 0. Cube: values too large to store are shown as 0, with a warning.
+- Loading part of a large file with a range past its end said the file "is empty"; it now says that the range holds
+  no geometry.
+- A structure opened while a topology (prmtop, PSF…) waits for coordinates gives them only when its elements match atom
+  by atom; otherwise it opens as a document of its own.
+
+**Saving files**
+- Save As wrote "NaN" into 16 formats. Every format now refuses coordinates that are not numbers (Molden and Cube wrote
+  them as 0, CJSON as `null`).
+- CIF and LAMMPS wrote the mirror image of a structure whose cell vectors are left-handed.
+- Dummy atoms are refused by LAMMPS data (they became hydrogen) and by Quantum ESPRESSO and CP2K inputs (which could not
+  run). POSCAR keeps them as species X on purpose: BlueMolecule and ASE read X back as a dummy atom.
+- SDF switches to V3000 when a coordinate does not fit V2000's columns (the element was lost).
+- PDB writes chain IDs (and CHARMM segment names) instead of A for every atom. A damaged cell is refused in every
+  format instead of being replaced by an invented box.
+- Calculation inputs:
+  - solvent names with characters such as `)`, `;` or `$` are refused (they went into the input and into xtb's
+    command line);
+  - GAMESS, Q-Chem, Psi4, NWChem, Molpro and xtb refuse extra words in the method instead of dropping them;
+  - MOPAC keywords use up to three lines of 80 characters;
+  - a title "$END" no longer ends GAMESS's `$DATA` group.
+- The writers check their input (atomic numbers, bonds, formal charges, cells, grids, lengths) and give plain messages
+  instead of raw errors.
+
+**Chemistry and plots**
+- Bond orders of structures without hydrogens: nitromethane got C=N and two O⁻. A terminal atom whose only bond has a
+  single-bond length no longer gets a double bond.
+- SMILES with impossible valences ([CH5], pentavalent carbon) are refused; bonds to metals do not count, so cisplatin
+  is fine.
+- NMR sticks: a chain of close shifts no longer merges into one stick wider than the tolerance.
+- Raman intensities: a laser wavelength or temperature of 0 or less falls back to the default (a negative temperature
+  gave negative intensities), and a mode above the laser's wavenumber has no intensity.
+- The Info tab no longer lists charges that do not fit the atoms on screen, and a UV-Vis plot without excitation
+  energies is empty instead of "NaN".
+- The RMSD functions refuse structures with different numbers of atoms (no effect in the app, whose RMSD plot already
+  checked).
+
+**Desktop app and launchers**
+- The desktop app no longer lets a `data:` or `blob:` page replace the viewer, and on Linux and macOS takes Open Babel
+  only from a file it can run.
+- Linux Qt window: the page can no longer read other local files, and frames other than blank, `blob:` and `data:`
+  ones are refused.
+- The browser launcher sends files in pieces (it read the whole file into memory) and refuses a `--port` outside 0–65535.
+- Windows launcher: the pages with copies of the opened files are removed after an hour instead of a day.
+- macOS: the proposed name of a saved file is cleaned as on the other systems.
+- The build stops when it cannot place the native bridge before the app (it used to put it where the app could not
+  use it).
+- A memory test that failed on Node 24 now also counts memory outside the V8 heap.
+
 ## 2.6.3 (November 2026): fixes from a full review
 
 A review of the whole app found these problems: static checks (ESLint, TypeScript, Ruff), every example file opened

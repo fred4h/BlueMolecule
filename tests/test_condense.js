@@ -184,7 +184,9 @@ for (const file of ['g16_water_optfreq.log', 'qmmm/g16_oniom_amber_opt.log', 'qm
   // the copies must not keep the big piece they were cut from alive (V8 here; WebKit is checked by the desktop builds)
   require('v8').setFlagsFromString('--expose_gc');
   const gc = require('vm').runInNewContext('gc');
-  const heap = () => { gc(); gc(); return process.memoryUsage().heapUsed; };
+  // the V8 heap plus memory outside it that is not an ArrayBuffer: newer Node versions (24) keep a long decoded string
+  // outside the heap (an external string), so heapUsed alone does not see the piece at all
+  const heap = () => { gc(); gc(); const m = process.memoryUsage(); return m.heapUsed + m.external - m.arrayBuffers; };
   // (all in a function, so that no stale stack slot of this frame still points at the piece when h2 is taken)
   const cut = () => {
     const line = new TextEncoder().encode(' 12345 a line of the output 7\n'), bytes = new Uint8Array(30 * 400000);
@@ -198,6 +200,19 @@ for (const file of ['g16_water_optfreq.log', 'qmmm/g16_oniom_amber_opt.log', 'qm
   const h2 = heap();
   check(len === 12e6 && h1 - h0 > 1e7 && h2 - h0 < 3e6 && kept.every((s, k) => s === (k % 2 ? ' 12345 a line of the output 7' : '12345')),
     'kept copies do not keep the piece of text alive (heap +' + ((h1 - h0) / 1e6).toFixed(1) + ' MB, then +' + ((h2 - h0) / 1e6).toFixed(1) + ' MB; ' + kept.length + ' kept)');
+}
+
+// ------------------------------------------------------------------ 6. 2.6.4: a range past the end; blocks without atoms
+{
+  const x1 = '1\nc\nO 0 0 0\n', L = x1.repeat(4).split('\n');
+  L.pop();
+  let msg = '';
+  try { BM.parseLines('w.xyz', BM.condense.lines('xyz', L, { load: { steps: { mode: 'range', from: 99, to: 100 } } })); } catch (e) { msg = e.message; }
+  check(/No geometry of "w\.xyz" is in the chosen range \(99 to 100\): the file has 4/.test(msg), 'a range past the end says so (not "is empty"): ' + msg);
+  const E = (x1 + '0\nempty\n' + x1).split('\n');
+  E.pop();
+  const a = BM.parseLines('e.xyz', E.slice()), b = BM.parseLines('e.xyz', BM.condense.lines('xyz', E));
+  check(a.frames.length === 2 && b.frames.length === 2 && b.warnings.some(w => /no atoms and was skipped/.test(w)), 'a block without atoms is skipped the same way when condensed');
 }
 
 for (const f of fails) console.log('  FAIL:', f);

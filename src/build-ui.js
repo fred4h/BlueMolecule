@@ -23,6 +23,8 @@
   const TPL_MODES = [['groups', 'Groups', 'Attach a group to an atom'], ['molecules', 'Molecules', 'Insert a molecule'], ['metal', 'Metal', 'Build a metal centre'], ['ligands', 'Ligands', 'Replace ligands at selected sites']];
   const ORDER_NAME = { 1: 'single', 1.5: 'aromatic', 2: 'double', 3: 'triple' };
   const SYM_TOLS = [[0.02, 'tight · 0.02 Å'], [0.1, 'normal · 0.1 Å'], [0.3, 'loose · 0.3 Å']];
+  /** Per-atom residue information of a frame (as in app.js): copied and remapped together with the atoms. */
+  const ATOM_INFO = ['atomNames', 'resNames', 'resIds', 'chains', 'insCodes'];
 
   // ------------------------------------------------------------------------------------------- vectors
   const vsub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -750,7 +752,7 @@
     function bondChip(g) {
       const f = cur(), xyz = R().xyz, names = label(f, g.q) + '–' + label(f, g.p);
       if (g.stretch) chip = `<span class="atoms">${esc(names)}</span> <span>length</span><span class="val">${geom.dist(xyz, g.q, g.p).toFixed(4)} Å</span>`;
-      else if (g.ref) chip = `<span class="atoms">${esc(g.ref.map(i => label(f, i)).join(' – '))}</span> <span>dihedral</span><span class="val">${geom.dihedral(xyz, ...g.ref).toFixed(2)}°</span>`;
+      else if (g.ref) chip = `<span class="atoms">${esc(g.ref.map(i => label(f, i)).join(' – '))}</span> <span>dihedral</span><span class="val">${(v => (Number.isFinite(v) ? v.toFixed(2) + '°' : 'not defined'))(geom.dihedral(xyz, ...g.ref))}</span>`;
       else chip = `<span class="atoms">${esc(names)}</span> <span>rotated</span><span class="val">${(g.turned * 180 / Math.PI).toFixed(1)}°</span>`;
       app.updateMeasure(true);
     }
@@ -1190,7 +1192,7 @@
           <span class="bsep"></span>${btn('b-charge--1', 'q−', has, 'Lower the formal charge of the selected atoms')}${btn('b-charge-1', 'q+', has, 'Raise the formal charge of the selected atoms')}
           ${ibtn('edit-delete', '<svg class="ic sm"><use href="#i-close"/></svg>', has, 'Delete the selected atoms (Delete)')}`) +
         row('Bond', bond + `<span class="bsep"></span>${btn('b-perceive', 'Orders', f.Z.length > 1, 'Perceive single/double/triple/aromatic bond orders')}${btn('b-rebond', 'Rebond', f.Z.length > 1, 'Recompute the connectivity from distances')}`) +
-        row(m ? { distance: 'Dist', angle: 'Angle', dihedral: 'Dihed' }[m.kind] : 'Value', `<input type="number" id="edit-val" step="any" value="${m ? m.value.toFixed(m.kind === 'distance' ? 4 : 2) : ''}" ${m ? '' : 'disabled'} title="Select 2, 3 or 4 atoms; the smaller fragment moves (inside rings only the last atom)"><span class="dim">${unit}</span>${btn('edit-set', 'Apply', !!m, 'Set the distance, angle or dihedral', 'primary')}`);
+        row(m ? { distance: 'Dist', angle: 'Angle', dihedral: 'Dihed' }[m.kind] : 'Value', `<input type="number" id="edit-val" step="any" value="${m && Number.isFinite(m.value) ? m.value.toFixed(m.kind === 'distance' ? 4 : 2) : ''}" ${m ? '' : 'disabled'} title="Select 2, 3 or 4 atoms; the smaller fragment moves (inside rings only the last atom)"><span class="dim">${unit}</span>${btn('edit-set', 'Apply', !!m, 'Set the distance, angle or dihedral', 'primary')}`);
     }
     function alignDyn(d) {
       const s = d.selection;
@@ -1280,12 +1282,14 @@
     /** Read the crystal and conformer inputs back into the preferences (they survive re-rendering). */
     function readCrys() {
       const c = B.crys;
-      c.n = ['1', '2', '3'].map((k, i) => Math.max(1, Math.round(val('bp-sc-' + k, c.n[i]))));
-      c.hkl = ['h', 'k', 'l'].map((k, i) => Math.round(val('bp-hkl-' + k, c.hkl[i])));
-      c.layers = Math.max(1, Math.round(val('bp-layers', c.layers)));
-      c.vacuum = Math.max(0, val('bp-vac', c.vacuum));
-      c.shift = Math.min(1, Math.max(0, val('bp-shift', c.shift)));
-      c.margin = Math.max(0, val('bp-box-m', c.margin));
+      // the limits of the inputs (a typed value is not held to an input's max by the browser)
+      const lim = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+      c.n = ['1', '2', '3'].map((k, i) => lim(Math.round(val('bp-sc-' + k, c.n[i])), 1, 50));
+      c.hkl = ['h', 'k', 'l'].map((k, i) => lim(Math.round(val('bp-hkl-' + k, c.hkl[i])), -20, 20));
+      c.layers = lim(Math.round(val('bp-layers', c.layers)), 1, 100);
+      c.vacuum = lim(val('bp-vac', c.vacuum), 0, 200);
+      c.shift = lim(val('bp-shift', c.shift), 0, 1);
+      c.margin = lim(val('bp-box-m', c.margin), 0, 200);
       const sc = $('#bp-cell-scale'); if (sc) c.scale = sc.checked;
       app.savePrefs();
       return c;
@@ -1296,13 +1300,14 @@
         const r = build(f, d);
         if (!r) return false;
         if (r.Z) {
-          const old = { Z: f.Z, names: f.atomNames, res: f.resNames, ids: f.resIds, bonds: f.bonds, fc: f.formalCharges };
+          const old = { Z: f.Z, fc: f.formalCharges }, info = {};
+          for (const k of ATOM_INFO) info[k] = f[k];
           const m = r.map || r.Z.map((_, k) => k);
           f.Z = r.Z.slice(); f.xyz = Float64Array.from(r.xyz);
           const take = a => (a ? m.map(k => (k >= 0 ? a[k] : null)) : null);
-          f.atomNames = take(old.names); f.resNames = take(old.res); f.resIds = take(old.ids);
+          for (const k of ATOM_INFO) f[k] = take(info[k]);   // names, residues, chains, insertion codes of each copy
           f.formalCharges = old.fc ? m.map(k => old.fc[k] || 0) : new Array(r.Z.length).fill(0);
-          // copies of the bonds of each copy of the cell (a diagonal supercell); otherwise found again from distances
+          // bonds are found again from distances: those between the copies (and across the cell faces) are new
           f.bonds = r.bonds || null;
           d.selection = []; d.frozen = [];
         } else if (r.xyz) f.xyz = Float64Array.from(r.xyz);
@@ -1320,11 +1325,10 @@
         } else if (act === 'b-cell-super') {
           const n3 = c.n;
           cellEdit((f, dd) => {
-            const cell = app.cellOf(dd, f), r = C.supercell({ Z: f.Z, xyz: f.xyz }, cell, n3), nat = f.Z.length;
-            // the bonds of each copy (atoms of copy t are t·nat … t·nat + nat − 1)
-            const bonds = f.bonds ? [] : null;
-            if (bonds) for (let t = 0; t < r.Z.length / nat; t++) for (const b of f.bonds) bonds.push([b[0] + t * nat, b[1] + t * nat, b[2]]);
-            return Object.assign(r, { bonds });
+            // no bonds are copied: the bonds between copies would be missing (each Si of diamond kept one bond), and
+            // explicit bonds stop the distance search; cellEdit leaves them to be found again
+            const r = C.supercell({ Z: f.Z, xyz: f.xyz }, app.cellOf(dd, f), n3);
+            return Object.assign(r, { bonds: null });
           }, 'Supercell ' + n3.join(' × ')) && R().fit();
         } else if (act === 'b-cell-slab') {
           if (cellEdit((f, dd) => C.slab({ Z: f.Z, xyz: f.xyz }, app.cellOf(dd, f), c.hkl, { layers: c.layers, vacuum: c.vacuum, shift: c.shift }),
@@ -1348,7 +1352,7 @@
       if (!d) return;
       if (act === 'b-conf-cancel') { if (d._confJob) d._confJob.cancel(); return; }
       const c = B.conf;
-      c.max = Math.max(1, Math.round(val('bp-conf-max', c.max))); c.window = Math.max(0, val('bp-conf-win', c.window)); c.rmsd = Math.max(0.01, val('bp-conf-rmsd', c.rmsd));
+      c.max = Math.min(500, Math.max(1, Math.round(val('bp-conf-max', c.max)))); c.window = Math.min(100, Math.max(0, val('bp-conf-win', c.window))); c.rmsd = Math.max(0.01, val('bp-conf-rmsd', c.rmsd));
       app.savePrefs();
       if (d._confJob) return;
       const t = app.topoFrame(d), mol = { Z: Array.from(t.Z), xyz: Float64Array.from(t.xyz), bonds: t.bonds.map(b => [b[0], b[1], b[2] === undefined ? 1 : b[2]]), formalCharges: Array.from(t.formalCharges || []) };
@@ -1368,7 +1372,7 @@
         ds.meta.charge = d.data.meta ? d.data.meta.charge : null; ds.meta.multiplicity = d.data.meta ? d.data.meta.multiplicity : null;
         ds.frames = r.conformers.map((cf, k) => ({ Z: mol.Z.slice(), xyz: cf.xyz, energy: cf.energy / 627.509474, energies: { 'Clean-up force field (kcal/mol)': cf.energy },
           label: 'Conformer ' + (k + 1) + ' · ΔE ' + cf.rel.toFixed(2) + ' kcal/mol · RMSD ' + cf.rmsd.toFixed(2) + ' Å', converged: true, opt: null,
-          atomNames: f.atomNames ? f.atomNames.slice() : null, resNames: f.resNames ? f.resNames.slice() : null, resIds: f.resIds ? f.resIds.slice() : null }));
+          ...Object.fromEntries(ATOM_INFO.map(k => [k, f[k] ? Array.from(f[k]) : null])) }));
         ds.warnings.push('Energies from the clean-up force field (a generic model, not a published force field or a quantum-chemical method): a guide for picking starting structures. ' +
           r.rotors.length + ' rotatable bond' + (r.rotors.length === 1 ? '' : 's') + ', ' + (r.mode === 'systematic' ? 'every combination of turns' : r.tried + ' random combinations of turns') + ', ' + r.tried + ' structures relaxed.');
         app.openData(d.name + ' conformers', ds);
@@ -1509,7 +1513,7 @@
       try { r = kit.parseCoords(text); } catch (e) { toast(e.message, true); return; }
       const ok = app.doEdit(f => {
         const same = r.Z.length === f.Z.length && r.Z.every((z, i) => z === f.Z[i]);
-        if (!same) { f.atomNames = null; f.resNames = null; f.resIds = null; d.selection = []; d.frozen = []; }
+        if (!same) { for (const k of ATOM_INFO) f[k] = null; d.selection = []; d.frozen = []; }
         f.Z = r.Z.slice(); f.xyz = Float64Array.from(r.xyz);
         const pairs = geom.computeBonds(f.Z, f.xyz, { tolerance: S.view.tol });
         const p = f.Z.length <= LIMIT.perceive ? perceive(f.Z, f.xyz, pairs, null) : { bonds: pairsToList(pairs), charges: new Array(f.Z.length).fill(0) };

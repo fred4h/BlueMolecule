@@ -716,6 +716,70 @@ test('writers round trips', () => {
   arrEq(back.frames[0].Z, [6, 17], 'element recovered from names without columns');
 });
 
+// ---------------------------------------------------------------------- 2.6.4: counts, numbers, PDB alternates, Molfile charges
+test('2.6.4 XYZ and GRO atom counts of 0 or less', () => {
+  // a negative GRO count used to re-read the same frame forever
+  throwsMsg(() => BM.parseFile('g.gro', 'title\n-3\n 1SOL OW 1 0.100 0.200 0.300\n 10.0 10.0 10.0\n'), /gives -3 atoms/, 'GRO count -3');
+  throwsMsg(() => BM.parseFile('g.gro', 'title\n0\n 10.0 10.0 10.0\n'), /gives 0 atoms/, 'GRO count 0');
+  const g1 = 't\n1\n    1SOL     OW    1   0.100   0.200   0.300\n  1.0 1.0 1.0\n';
+  let ds = BM.parseFile('g.gro', g1 + 't\n0\n 1 1 1\n' + g1);
+  ok(ds.frames.length === 2 && ds.warnings.some(w => /no atoms and was skipped/.test(w)), 'GRO: an empty frame inside a trajectory is skipped');
+  ds = BM.parseFile('g.gro', g1 + 't\n-2\n' + g1);
+  ok(ds.frames.length === 1 && ds.warnings.some(w => /atom count is -2/.test(w)), 'GRO: a negative count inside a trajectory stops reading');
+  throwsMsg(() => BM.parseFile('a.xyz', '0\ncomment\n'), /No atoms/, 'XYZ with no atoms');
+  throwsMsg(() => BM.parseFile('a.xyz', '-3\ncomment\nO 0 0 0\n'), /gives -3 atoms/, 'XYZ count -3');
+  const x1 = '1\nc\nO 0 0 0\n';
+  ds = BM.parseFile('a.xyz', x1 + '0\nempty\n' + x1);
+  ok(ds.frames.length === 2 && ds.warnings.some(w => /no atoms and was skipped/.test(w)), 'XYZ: an empty block inside a trajectory is skipped');
+  ds = BM.parseFile('a.xyz', x1 + '-2\nneg\nO 0 0 0\n');
+  ok(ds.frames.length === 1 && ds.warnings.some(w => /atom count is -2/.test(w)), 'XYZ: a negative count inside a trajectory stops reading');
+});
+test('2.6.4 XYZ coordinates that are not numbers name the atom', () => {
+  for (const w of ['NaN', 'Infinity', '-inf', 'nan']) {
+    throwsMsg(() => BM.parseFile('a.xyz', '3\nc\nO 0 0 0\nH ' + w + ' 0 0\nH 0 1 0\n'), new RegExp('Atom 2 \\(line 4\\) has a coordinate that is not a number \\("' + w.replace('+', '\\+') + '"\\)'), 'XYZ ' + w);
+  }
+  throwsMsg(() => BM.parseFile('a.xyz', 'O 0 0 0\nH nan 0 1\n'), /Atom 2 \(line 2\)/, 'XYZ without a count line');
+  const ds = BM.parseFile('a.xyz', '1\nc\nO 0 0 0\n1\nc\nO NaN 0 0\n');
+  ok(ds.frames.length === 1 && ds.warnings.some(w => /Frame 2: Atom 1 .*not a number/.test(w)), 'XYZ trajectory: reading stops at the frame with NaN');
+});
+test('2.6.4 PDB alternate locations and insertion codes', () => {
+  const rec = (ser, name, alt, res, ch, seq, ic, x, occ, el) => 'ATOM  ' + String(ser).padStart(5) + ' ' + name.padEnd(4) + alt + res.padStart(3) + ' ' + ch +
+    String(seq).padStart(4) + ic + '   ' + x.toFixed(3).padStart(8) + '   0.000   0.000' + occ.toFixed(2).padStart(6) + '  0.00          ' + el.padStart(2);
+  let t = [rec(1, ' N', ' ', 'ALA', 'A', 1, ' ', 1, 1, 'N'), rec(2, ' CA', 'A', 'ALA', 'A', 1, ' ', 2, 0.4, 'C'), rec(3, ' CA', 'B', 'ALA', 'A', 1, ' ', 99, 0.6, 'C'),
+    rec(4, ' CB', 'A', 'ALA', 'A', 1, ' ', 3, 0.4, 'C'), rec(5, ' CB', 'B', 'ALA', 'A', 1, ' ', 98, 0.6, 'C'), rec(6, ' C', ' ', 'ALA', 'A', 1, ' ', 4, 1, 'C'), 'END'].join('\n');
+  let ds = BM.parseFile('alt.pdb', t), f = ds.frames[0];
+  arrEq(Array.from(f.xyz).filter((v, i) => i % 3 === 0), [1, 99, 98, 4], 'one conformer per residue: the one with the highest occupancy (B)');
+  ok(ds.warnings.some(w => /Alternate locations: the one with the highest occupancy .*2 atom record/.test(w)), 'alternate locations are reported');
+  t = [rec(1, ' CA', 'A', 'ALA', 'A', 1, ' ', 1, 0.5, 'C'), rec(2, ' CB', 'B', 'ALA', 'A', 1, ' ', 2, 0.5, 'C'), rec(3, ' N', ' ', 'ALA', 'A', 1, ' ', 3, 1, 'N'), 'END'].join('\n');
+  eq(BM.parseFile('alt2.pdb', t).frames[0].Z.length, 3, 'an atom listed only under another location is kept');
+  t = [rec(1, ' CA', ' ', 'GLY', 'A', 52, 'A', 1, 1, 'C'), rec(2, ' CA', ' ', 'GLY', 'A', 52, 'B', 5, 1, 'C'), 'END'].join('\n');
+  f = BM.parseFile('ins.pdb', t).frames[0];
+  arrEq(f.insCodes, ['A', 'B'], 'insertion codes are read');
+  const back = BM.parseFile('ins2.pdb', BM.writers.pdb({ Z: f.Z, xyz: f.xyz, atomNames: f.atomNames, resNames: f.resNames, resIds: f.resIds, chains: ['A', 'PROA'], insCodes: f.insCodes })).frames[0];
+  arrEq(back.insCodes, ['A', 'B'], 'insertion codes are written');
+  arrEq(back.chains, ['A', 'PROA'], 'chain IDs and segment names are written');
+});
+test('2.6.4 Molfile formal charges and query bonds', () => {
+  const mol = 'water\n  test\n\n  3  2  0  0  0  0  0  0  0  0999 V2000\n' +
+    '    0.0000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n    0.9572    0.0000    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0\n' +
+    '   -0.2400    0.9266    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\n  1  3  5  0\nM  CHG  1   1  -1\nM  END\n';
+  let ds = BM.parseFile('w.mol', mol);
+  arrEq(ds.frames[0].formalCharges, [-1, 0, 0], 'M  CHG is read');
+  ok(ds.warnings.some(w => /1 bond\(s\) have a query or unknown bond type/.test(w)), 'a query bond type is reported');
+  ds = BM.parseFile('w.mol', mol.replace('O   0  0  0', 'O   0  5  0').replace('M  CHG  1   1  -1\n', ''));
+  arrEq(ds.frames[0].formalCharges, [-1, 0, 0], 'the old charge code of the atom block is read');
+  const v3 = 'w\n  t\n\n  0  0  0     0  0            999 V3000\nM  V30 BEGIN CTAB\nM  V30 COUNTS 2 1 0 0 0\nM  V30 BEGIN ATOM\n' +
+    'M  V30 1 O 0 0 0 0 CHG=-1\nM  V30 2 H 0.96 0 0 0\nM  V30 END ATOM\nM  V30 BEGIN BOND\nM  V30 1 1 1 2\nM  V30 END BOND\nM  V30 END CTAB\nM  END\n';
+  arrEq(BM.parseFile('w.mol', v3).frames[0].formalCharges, [-1, 0], 'V3000 CHG= is read');
+});
+test('2.6.4 cube values that are not numbers or overflow', () => {
+  const t = 'c\nc\n    1    0.000000    0.000000    0.000000\n    2    0.100000    0.000000    0.000000\n    2    0.000000    0.100000    0.000000\n' +
+    '    2    0.000000    0.000000    0.100000\n    1    0.000000    0.000000    0.000000    0.000000\n 1.0E+400 2.0 3.0 4.0 5.0 6.0 7.0 1.0E+39\n';
+  const ds = BM.parseFile('v.cube', t);
+  ok(Array.from(ds.volumes[0].data).every(Number.isFinite) && ds.volumes[0].data[0] === 0, 'overflowing values are stored as 0');
+  ok(ds.warnings.some(w => /2 grid value\(s\) are not numbers or are too large/.test(w)), 'and reported');
+});
+
 // ---------------------------------------------------------------------- summary
 console.log('\nBlueMolecule parser tests: ' + pass + ' passed, ' + fail + ' failed');
 if (fail) {

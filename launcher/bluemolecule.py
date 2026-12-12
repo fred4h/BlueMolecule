@@ -38,7 +38,7 @@ import urllib.parse
 import webbrowser
 from pathlib import Path
 
-VERSION = '2.6.3'
+VERSION = '2.6.4'
 APP_ID = 'org.bluemolecule.BlueMolecule'   # window class, Wayland app_id, desktop file and icon name
 QT_SHELL = 'bluemolecule_qt.py'
 QT_BINDINGS = ('PyQt6', 'PySide6', 'PyQt5')   # in order of preference
@@ -692,6 +692,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if body and self.command != 'HEAD':
             self.wfile.write(body)
 
+    def _send_file(self, path):
+        """A file in pieces of 8 MB: a large trajectory or cube is never held in memory whole."""
+        try:
+            f = open(str(path), 'rb')
+        except OSError as e:
+            return self._send(500, str(e).encode())
+        with f:
+            try:
+                size = os.fstat(f.fileno()).st_size
+            except OSError as e:
+                return self._send(500, str(e).encode())
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/octet-stream')
+            self.send_header('Content-Length', str(size))
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.end_headers()
+            if self.command == 'HEAD':
+                return None
+            left = size
+            while left > 0:
+                piece = f.read(min(left, 8 << 20))
+                if not piece:
+                    break
+                self.wfile.write(piece)
+                left -= len(piece)
+        return None
+
     def _json(self, obj, code=200):
         return self._send(code, json.dumps(obj).encode('utf-8'), 'application/json')
 
@@ -708,11 +736,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if len(parts) >= 3 and parts[1] == 'file' and parts[2].isdigit():
             i = int(parts[2])
             if 0 <= i < len(S.files):
-                try:
-                    data = S.files[i].read_bytes()
-                except OSError as e:
-                    return self._send(500, str(e).encode())
-                return self._send(200, data, 'application/octet-stream')
+                return self._send_file(S.files[i])
         return self._send(404, b'not found')
 
     do_HEAD = do_GET
@@ -747,6 +771,18 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
     allow_reuse_port = False   # a busy preferred port must be detected, never shared
+
+
+def port_number(text):
+    """--port: a whole number from 0 to 65535 (an out-of-range one used to fall back to a random port with a
+    message about busy ports)."""
+    try:
+        p = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError('%r is not a port number' % text)
+    if not 0 <= p <= 65535:
+        raise argparse.ArgumentTypeError('%d is not a port number (0 to 65535; 0 = any free port)' % p)
+    return p
 
 
 def bind_server(port):
@@ -865,7 +901,7 @@ def main(argv=None):
                          'Linux), then chromium (Chrome/Chromium/Edge/Brave/Vivaldi app window), then firefox')
     ap.add_argument('--browser', help='path of the browser executable to use')
     ap.add_argument('--tab', action='store_true', help='open in a normal browser tab instead of an app window')
-    ap.add_argument('--port', type=int, default=DEFAULT_PORT,
+    ap.add_argument('--port', type=port_number, default=DEFAULT_PORT,
                     help='preferred port of the local server (default %d; the next %d are tried when it is busy; '
                          '0 = any free port)' % (DEFAULT_PORT, PORT_SPAN - 1))
     ap.add_argument('--no-open', action='store_true', help='print the address instead of opening a browser')

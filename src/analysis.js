@@ -45,10 +45,16 @@
     for (let i = 0; i < n; i++) { x += X[3 * i]; y += X[3 * i + 1]; z += X[3 * i + 2]; }
     return n ? [x / n, y / n, z / n] : [0, 0, 0];
   }
+  /** Number of atoms of two coordinate sets that can be compared: the same number of atoms, at least one. */
+  function samePair(A, B) {
+    if (!A || !B || A.length % 3 || B.length % 3) throw new Error('RMSD needs two coordinate lists of three numbers per atom.');
+    if (A.length !== B.length) throw new Error('RMSD needs two structures with the same atoms (got ' + A.length / 3 + ' and ' + B.length / 3 + ' atoms).');
+    if (!A.length) throw new Error('RMSD needs at least one atom.');
+    return A.length / 3;
+  }
   /** Superpose B onto A: the rotation maximising sum a_i . (R b_i) for the centred sets, and the resulting RMSD. */
   function kabsch(A, B) {
-    const n = Math.min(A.length, B.length) / 3 | 0;
-    if (!n) return { rmsd: 0, rot: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], ca: [0, 0, 0], cb: [0, 0, 0] };
+    const n = samePair(A, B);
     const ca = centroid(A, n), cb = centroid(B, n);
     const S = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
     let ga = 0, gb = 0;
@@ -76,7 +82,7 @@
   }
   /** B superposed onto A (new Float64Array). */
   function superpose(A, B) {
-    const k = kabsch(A, B), n = Math.min(A.length, B.length) / 3 | 0, out = new Float64Array(3 * n), R = k.rot;
+    const k = kabsch(A, B), n = A.length / 3, out = new Float64Array(3 * n), R = k.rot;
     for (let i = 0; i < n; i++) {
       const b = [B[3 * i] - k.cb[0], B[3 * i + 1] - k.cb[1], B[3 * i + 2] - k.cb[2]];
       for (let p = 0; p < 3; p++) out[3 * i + p] = R[p][0] * b[0] + R[p][1] * b[1] + R[p][2] * b[2] + k.ca[p];
@@ -84,15 +90,14 @@
     return out;
   }
   function rmsd(A, B, opts) {
-    const n = Math.min(A.length, B.length) / 3 | 0;
-    if (!n) return 0;
+    const n = samePair(A, B);
     if (!opts || opts.align !== false) return kabsch(A, B).rmsd;
     let s = 0;
     for (let i = 0; i < 3 * n; i++) { const d = A[i] - B[i]; s += d * d; }
     return Math.sqrt(s / n);
   }
   function maxDeviation(A, B, opts) {
-    const n = Math.min(A.length, B.length) / 3 | 0;
+    const n = samePair(A, B);
     const C = !opts || opts.align !== false ? superpose(A, B) : B;
     let m = 0;
     for (let i = 0; i < n; i++) m = Math.max(m, Math.hypot(A[3 * i] - C[3 * i], A[3 * i + 1] - C[3 * i + 1], A[3 * i + 2] - C[3 * i + 2]));
@@ -257,10 +262,11 @@
     Z.forEach((zz, i) => { if (zz === z && isNum(iso[i])) at.push(i); });
     at.sort((p, q) => iso[p] - iso[q]);
     const groups = [];
+    // a group spans at most tol from its first (lowest) shielding: a chain of close values does not merge far ones
     for (const i of at) {
       const g = groups[groups.length - 1];
-      if (o.merge !== false && g && Math.abs(iso[i] - g.sigmaLast) <= tol) { g.atoms.push(i); g.sum += iso[i]; g.sigmaLast = iso[i]; }
-      else groups.push({ atoms: [i], sum: iso[i], sigmaLast: iso[i] });
+      if (o.merge !== false && g && iso[i] - g.sigmaFirst <= tol) { g.atoms.push(i); g.sum += iso[i]; }
+      else groups.push({ atoms: [i], sum: iso[i], sigmaFirst: iso[i] });
     }
     return groups.map(g => { const s = g.sum / g.atoms.length; return { x: ref ? ref - s : s, sigma: s, count: g.atoms.length, atoms: g.atoms }; });
   }

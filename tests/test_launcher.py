@@ -289,7 +289,8 @@ def page():
         time.sleep(0.02)
     out['nav'] = [shell.navigation(Url('https://example.org/'), True), shell.navigation(Url('file://' + html), True),
                   shell.navigation(Url('file://' + files[1]), True), shell.navigation(Url('data:text/html,x'), True),
-                  shell.navigation(Url('data:text/html,x'), False)]
+                  shell.navigation(Url('data:text/html,x'), False), shell.navigation(Url('file:///etc/hostname'), False),
+                  shell.navigation(Url('ftp://example.org/x'), False)]
     out['popup'] = type(shell.popup()).__name__
     shell.toggle_devtools()
     shell.loaded(True)
@@ -839,8 +840,10 @@ try:
         check(called('QWebEngineProfile()', ['BlueMolecule']) and
               called('QWebEngineProfile.setPersistentStoragePath', [str(home / 'data' / 'bluemolecule' / 'qtwebengine')]), tag + 'persistent profile under $XDG_DATA_HOME/bluemolecule')
         attrs = {a[0].rsplit('.', 1)[-1] for a in args_of('.setAttribute') if a and a[-1] is True}
-        check({'WebGLEnabled', 'Accelerated2dCanvasEnabled', 'LocalContentCanAccessFileUrls', 'LocalStorageEnabled', 'AA_ShareOpenGLContexts'} <= attrs,
-              tag + 'WebGL, 2D canvas, file access, localStorage: %s' % sorted(attrs))
+        check({'WebGLEnabled', 'Accelerated2dCanvasEnabled', 'LocalStorageEnabled', 'AA_ShareOpenGLContexts'} <= attrs and 'LocalContentCanAccessFileUrls' not in attrs,
+              tag + 'WebGL, 2D canvas, localStorage, no file access: %s' % sorted(attrs))
+        off = {a[0].rsplit('.', 1)[-1] for a in args_of('.setAttribute') if a and a[-1] is False}
+        check('LocalContentCanAccessFileUrls' in off, tag + 'reading other local files is switched off: %s' % sorted(off))
         check(called('QWebChannel.registerObject', ['bmHost', 'Host']) and called('QWebEnginePage.setWebChannel', ['QWebChannel']), tag + 'QWebChannel with bmHost')
         sources = [a[0] for a in args_of('QWebEngineScript.setSourceCode')]
         check(any('fake qwebchannel.js' in s for s in sources) and any(s.startswith('window.BM_QT = Object.freeze(') and '"linux-app"' in s for s in sources)
@@ -855,7 +858,7 @@ try:
         check(any('BM.native._resolve' in s and '"bm7"' in s for s in scripts), tag + 'Open Babel reply from the worker thread')
         check(any(s == S.WEBGL_CHECK for s in scripts), tag + 'WebGL 2 check after loading')
         check(called('QGuiApplication.clipboard().setText', ['CCO']), tag + 'bmCopy -> clipboard')
-        check(res['nav'] == [False, True, False, False, True] and 'QDesktopServices.openUrl' in names and res['popup'] == 'ExternalPage',
+        check(res['nav'] == [False, True, False, False, True, False, False] and 'QDesktopServices.openUrl' in names and res['popup'] == 'ExternalPage',
               tag + 'navigation policy: %s' % res['nav'])
         check(called('QTimer.singleShot', [300, 'QWebEngineView.reload']), tag + 'a crashed page is reloaded once')
         check('download.accept' in names and called('download.setDownloadFileName', ['pic.png']), tag + 'downloads go through a Save dialog')

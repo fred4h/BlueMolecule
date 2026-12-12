@@ -30,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC, DIST, LAUNCHER = ROOT / 'src', ROOT / 'dist', ROOT / 'launcher'
 NATIVE = ROOT / 'native'
-VERSION = '2.6.3'
+VERSION = '2.6.4'
 APP_ID = 'org.bluemolecule.BlueMolecule'
 LINUX_ICON_SIZES = (48, 64, 128, 256, 512)
 ICON_SIZES = (16, 32, 48, 64, 128, 256, 512, 1024)   # native/icons/icon_N.png, rendered from tools/icon.svg
@@ -72,9 +72,9 @@ def add_native_bridge(html):
     app = '<script>\n' + (SRC / 'app.js').read_text(encoding='utf-8').replace('</script', '<\\/script')
     i = html.find(app)
     if i < 0:
-        i = html.rfind('</body>')
-    if i < 0:
-        raise SystemExit('build: found no place for native-bridge.js')
+        # before </body> it would come after app.js, which needs BM.native when it starts: every native host
+        # would lose saving, Open Babel and file delivery without a word
+        raise SystemExit('build: native-bridge.js must come before app.js, but the inlined app.js was not found')
     print('inlined native-bridge.js')
     return html[:i] + '<script>\n' + code + '\n</script>\n' + html[i:]
 

@@ -26,10 +26,8 @@
   const oneLine = s => String(s === undefined || s === null ? '' : s).replace(/[\r\n\t]+/g, ' ').trim();
   const isNum = v => typeof v === 'number' && Number.isFinite(v);
   const flat = c => c.reduce((a, v) => a.concat(Array.from(v)), []);
-  function check(c) {
-    if (!c || !c.Z || !c.xyz || c.xyz.length < 3 * c.Z.length) throw new Error('Writer needs Z and xyz arrays of matching size.');
-    if (!c.Z.length) throw new Error('There are no atoms to write.');
-  }
+  /** Atomic numbers, finite coordinates and at least one atom (BM.writerChecks, writers.js). */
+  function check(c) { BM.writerChecks.atoms(c); }
   const det3 = m => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
     m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
   function inv3(M) {
@@ -40,7 +38,6 @@
   }
   const c2f = (I, x, y, z) => [x * I[0][0] + y * I[1][0] + z * I[2][0], x * I[0][1] + y * I[1][1] + z * I[2][1], x * I[0][2] + y * I[1][2] + z * I[2][2]];
   const f2c = (C, u, v, w) => [u * C[0][0] + v * C[1][0] + w * C[2][0], u * C[0][1] + v * C[1][1] + w * C[2][1], u * C[0][2] + v * C[1][2] + w * C[2][2]];
-  const validCell = c => Array.isArray(c) && c.length === 3 && c.every(v => v && v.length === 3 && Array.from(v).every(Number.isFinite)) && Math.abs(det3(c)) > 1e-6;
   /** [a, b, c, alpha, beta, gamma] of a cell given as row vectors. */
   function cellParams(C) {
     const len = v => Math.hypot(v[0], v[1], v[2]);
@@ -49,18 +46,46 @@
   }
   const fileStem = ctx => String(ctx.baseName || ctx.title || 'structure').replace(/[^\w.-]+/g, '_').replace(/^[._]+/, '') || 'structure';
   const titleOf = ctx => oneLine(ctx.title || ctx.baseName || '');
-  /** The cell for periodic formats: ctx.cell, or a cubic box with the structure at its centre. */
+  /** Number of periodic directions of a cell (its non-zero vectors: 0–3), or null without a cell. A damaged cell
+   *  (not three vectors of numbers, or vectors that are parallel or lie in a plane) is refused rather than replaced. */
+  function periodicDims(cell) {
+    if (cell === undefined || cell === null) return null;
+    if (!Array.isArray(cell) || cell.length !== 3 || cell.some(v => !v || v.length !== 3 || !Array.from(v).every(x => typeof x === 'number' && Number.isFinite(x)))) {
+      throw new Error('The unit cell is damaged: it is not three vectors of numbers.');
+    }
+    const T = cell.filter(v => Math.hypot(v[0], v[1], v[2]) > 1e-8);
+    const c = T.length === 2 ? [T[0][1] * T[1][2] - T[0][2] * T[1][1], T[0][2] * T[1][0] - T[0][0] * T[1][2], T[0][0] * T[1][1] - T[0][1] * T[1][0]] : null;
+    if ((T.length === 2 && !(Math.hypot(...c) > 1e-6)) || (T.length === 3 && !(Math.abs(det3(cell)) > 1e-6))) {
+      throw new Error('The unit cell is flat: its vectors are parallel or lie in a plane.');
+    }
+    return T.length;
+  }
+  /** The same lattice with a right-handed set of vectors (one vector reversed when needed): formats that store
+   *  lengths and angles, or fractional coordinates, would otherwise give the mirror image of the structure. */
+  function rightHanded(cell) {
+    const C = cell.map(v => Array.from(v, Number));
+    if (det3(C) < 0) C[0] = C[0].map(x => -x);
+    return C;
+  }
+  /** Refuses dummy atoms in formats that would turn them into an element or an input that cannot run. */
+  function noDummies(ctx, format) {
+    const k = Array.from(ctx.Z).filter(z => !(z > 0)).length;
+    if (k) throw new Error('This structure has ' + k + ' dummy atom' + (k > 1 ? 's' : '') + ' (X), which ' + format + ' cannot hold: delete ' + (k > 1 ? 'them' : 'it') + ' first, or save as XYZ.');
+  }
+  /** The cell for periodic formats: ctx.cell (right-handed), or a cubic box with the structure at its centre. */
   function boxed(ctx, center) {
     const n = ctx.Z.length, xyz = new Float64Array(3 * n);
     for (let k = 0; k < 3 * n; k++) xyz[k] = +ctx.xyz[k];
-    if (validCell(ctx.cell)) return { cell: ctx.cell.map(v => Array.from(v, Number)), xyz, note: null, boxed: false, lo: [0, 0, 0] };
+    const dims = periodicDims(ctx.cell);
+    if (dims === 3) return { cell: rightHanded(ctx.cell), xyz, note: null, boxed: false, lo: [0, 0, 0] };
     const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < n; i++) for (let d = 0; d < 3; d++) { mn[d] = Math.min(mn[d], xyz[3 * i + d]); mx[d] = Math.max(mx[d], xyz[3 * i + d]); }
     const L = Math.max(20, Math.ceil(Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) + 10));
     const mid = [0, 1, 2].map(d => (mn[d] + mx[d]) / 2);
     if (center) for (let i = 0; i < n; i++) for (let d = 0; d < 3; d++) xyz[3 * i + d] += L / 2 - mid[d];
     return { cell: [[L, 0, 0], [0, L, 0], [0, 0, L]], xyz, boxed: true, lo: mid.map(m => m - L / 2),
-      note: 'No unit cell in the source: the structure was ' + (center ? 'centred in' : 'placed in') + ' a ' + L + ' Angstrom cubic box.' };
+      note: (dims ? 'The source cell has only ' + dims + ' periodic direction' + (dims > 1 ? 's' : '') + ': ' : 'No unit cell in the source: ') +
+        'the structure was ' + (center ? 'centred in' : 'placed in') + ' a ' + L + ' Angstrom cubic box.' };
   }
   function speciesOrder(Z) { const s = []; for (const z of Z) if (s.indexOf(z) < 0) s.push(z); return s; }
   const curEnergy = ctx => { const f = ctx.frames && ctx.frames[ctx.frameIndex]; return f && isNum(f.energy) ? f.energy : null; };
@@ -92,7 +117,9 @@
   const perceived = p => (Array.isArray(p) ? p : p && Array.isArray(p.bonds) ? p.bonds : null);
   /** {bonds: [[i, j, order]], fc: formal charges or null} for formats that store bonds. */
   function bondsOf(ctx) {
+    BM.writerChecks.formalCharges(ctx.formalCharges, ctx.Z.length);
     const fc0 = ctx.formalCharges && ctx.formalCharges.length === ctx.Z.length ? Array.from(ctx.formalCharges, q => +q || 0) : null;
+    BM.writerChecks.bonds(ctx.bonds, ctx.Z.length);
     if (ctx.bonds && ctx.bonds.length) return { bonds: ctx.bonds.map(b => [b[0], b[1], b[2] || 1]), fc: fc0 };
     const pairs = guessPairs(ctx.Z, ctx.xyz);
     if (pairs.length && BM.chem && BM.chem.perceiveBondOrders) {
@@ -126,7 +153,10 @@
   function molBlock(Z, X, bonds, fc, title, props) {
     const n = Z.length, out = [oneLine(title).slice(0, 80), '  BlueMol ' + stamp() + '3D', ''];
     const el = i => (Z[i] > 0 ? sym(Z[i]) : 'Q');
-    if (n <= 999 && bonds.length <= 999) {
+    // V2000 has 10-character coordinate fields; anything wider is written as V3000 (free format)
+    let fits = true;
+    for (let k = 0; k < 3 * n && fits; k++) fits = X[k] >= -9999.9999 && X[k] <= 99999.9999;
+    if (n <= 999 && bonds.length <= 999 && fits) {
       out.push(ix(n, 3) + ix(bonds.length, 3) + '  0  0  0  0  0  0  0  0999 V2000');
       for (let i = 0; i < n; i++) out.push(fx(X[3 * i], 10, 4) + fx(X[3 * i + 1], 10, 4) + fx(X[3 * i + 2], 10, 4) + ' ' + el(i).padEnd(3) + ' 0  0  0  0  0  0  0  0  0  0  0  0');
       for (const b of bonds) out.push(ix(b[0] + 1, 3) + ix(b[1] + 1, 3) + ix(sdfOrder(b[2]), 3) + '  0');
@@ -225,7 +255,7 @@
     L.push('@<TRIPOS>SUBSTRUCTURE');
     subs.forEach((s, k) => L.push(ix(k + 1, 6) + ' ' + s.name.padEnd(8) + ix(s.root, 7) + ' ' + (ctx.resNames ? 'RESIDUE' : 'GROUP').padEnd(9) +
       '1 ' + (s.chain || '****').padEnd(5) + s.res.padEnd(5) + '0 ROOT'));
-    if (validCell(ctx.cell)) L.push('@<TRIPOS>CRYSIN', cellParams(ctx.cell).map(v => fs(v, 12, 6)).join('') + '     1     1');
+    if (periodicDims(ctx.cell) === 3) L.push('@<TRIPOS>CRYSIN', cellParams(ctx.cell).map(v => fs(v, 12, 6)).join('') + '     1     1');
     return L.join('\n') + '\n';
   }
 
@@ -235,7 +265,7 @@
     check(ctx);
     const n = ctx.Z.length, { bonds, fc } = bondsOf(ctx), X = ctx.xyz;
     const L = ['<?xml version="1.0" encoding="UTF-8"?>', '<molecule xmlns="http://www.xml-cml.org/schema" id="m1" title="' + xmlEsc(titleOf(ctx)) + '">'];
-    if (validCell(ctx.cell)) {
+    if (periodicDims(ctx.cell) === 3) {
       const p = cellParams(ctx.cell);
       L.push('  <crystal>');
       ['a', 'b', 'c', 'alpha', 'beta', 'gamma'].forEach((k, i) => L.push('    <scalar title="' + k + '" dictRef="cml:' + k + '" units="units:' + (i < 3 ? 'angstrom' : 'degree') + '">' + p[i].toFixed(8) + '</scalar>'));
@@ -271,7 +301,7 @@
     const n = ctx.Z.length, r = v => +(+v).toFixed(10), X = Array.from({ length: 3 * n }, (_, k) => r(ctx.xyz[k]));
     const { bonds, fc } = bondsOf(ctx);
     const J = { chemicalJson: 1, name: titleOf(ctx), atoms: { elements: { number: Array.from(ctx.Z) }, coords: { '3d': X } } };
-    if (validCell(ctx.cell)) {
+    if (periodicDims(ctx.cell) === 3) {
       const p = cellParams(ctx.cell), I = inv3(ctx.cell), fr = [];
       for (let i = 0; i < n; i++) fr.push(...c2f(I, X[3 * i], X[3 * i + 1], X[3 * i + 2]).map(r));
       J.atoms.coords['3dFractional'] = fr;
@@ -282,14 +312,16 @@
     if (bonds.length) J.bonds = { connections: { index: flat(bonds.map(b => [b[0], b[1]])) }, order: integerOrders(ctx.Z, ctx.xyz, bonds) };
     if (ctx.charges) {
       const pc = {};
-      for (const [k, v] of Object.entries(ctx.charges)) if (Array.isArray(v) && v.length === n) pc[k] = v.map(Number);
+      // JSON has no NaN: a charge set with a missing value is left out rather than written as null (read as 0)
+      const allNum = a => Array.from(a).every(x => typeof x === 'number' && Number.isFinite(x));
+      for (const [k, v] of Object.entries(ctx.charges)) if (Array.isArray(v) && v.length === n && allNum(v)) pc[k] = v.map(Number);
       if (Object.keys(pc).length) J.partialCharges = pc;
     }
-    const V = ctx.vibrations;
-    if (V && Array.isArray(V.freqs) && V.freqs.length && V.modes && V.modes.length === V.freqs.length) {
+    const V = ctx.vibrations, fin = a => Array.from(a).every(x => typeof x === 'number' && Number.isFinite(x));
+    if (V && Array.isArray(V.freqs) && V.freqs.length && V.modes && V.modes.length === V.freqs.length && fin(V.freqs) && V.modes.every(fin)) {
       J.vibrations = { frequencies: V.freqs.map(Number), modes: V.freqs.map((_, k) => k + 1), eigenVectors: V.modes.map(m => Array.from(m, r)) };
-      if (V.ir && V.ir.length === V.freqs.length) J.vibrations.intensities = V.ir.map(Number);
-      if (V.raman && V.raman.length === V.freqs.length) J.vibrations.ramanIntensities = V.raman.map(Number);
+      if (V.ir && V.ir.length === V.freqs.length && fin(V.ir)) J.vibrations.intensities = V.ir.map(Number);
+      if (V.raman && V.raman.length === V.freqs.length && fin(V.raman)) J.vibrations.ramanIntensities = V.raman.map(Number);
     }
     return pretty(J) + '\n';
   }
@@ -318,7 +350,7 @@
   // ------------------------------------------------------------------ extended XYZ
   function extxyzBlock(Z, X, cell, energy) {
     const head = [];
-    const periodic = validCell(cell);
+    const periodic = periodicDims(cell) === 3;
     if (periodic) head.push('Lattice="' + flat(cell).map(v => (+v).toFixed(10)).join(' ') + '"');
     head.push('Properties=species:S:1:pos:R:3');
     if (isNum(energy)) head.push('energy=' + (energy * HARTREE_EV).toFixed(8));
@@ -354,6 +386,7 @@
   }
   function writeQe(ctx) {
     check(ctx);
+    noDummies(ctx, 'a Quantum ESPRESSO input');
     const B = boxed(ctx, true), sp = speciesOrder(ctx.Z), { charge, mult } = chargeMult(ctx);
     const kgrid = B.boxed ? null : B.cell.map(v => Math.max(1, Math.ceil(30 / Math.hypot(v[0], v[1], v[2]))));
     const L = ['! pw.x input written by BlueMolecule' + (titleOf(ctx) ? ': ' + titleOf(ctx) : '')];
@@ -377,6 +410,7 @@
   // ------------------------------------------------------------------ CP2K input
   function writeCp2k(ctx) {
     check(ctx);
+    noDummies(ctx, 'a CP2K input');
     const B = boxed(ctx, true), sp = speciesOrder(ctx.Z), { charge, mult } = chargeMult(ctx);
     const L = ['# CP2K input written by BlueMolecule' + (titleOf(ctx) ? ': ' + titleOf(ctx) : '')];
     if (B.note) L.push('# ' + B.note);
@@ -405,7 +439,7 @@
     const n = ctx.Z.length, X = ctx.xyz;
     const L = ['# XSF written by BlueMolecule' + (titleOf(ctx) ? ': ' + titleOf(ctx) : '')];
     const atomLine = i => ix(ctx.Z[i], 4) + fs(X[3 * i], 18, 10) + fs(X[3 * i + 1], 18, 10) + fs(X[3 * i + 2], 18, 10);
-    if (validCell(ctx.cell)) {
+    if (periodicDims(ctx.cell) === 3) {
       L.push('CRYSTAL', 'PRIMVEC');
       for (const v of ctx.cell) L.push(Array.from(v).map(x => fs(+x, 18, 10)).join(''));
       L.push('PRIMCOORD', ix(n, 6) + ' 1');
@@ -414,7 +448,10 @@
     const V = ctx.volume;
     if (V && V.data && V.dims && V.axes && V.origin) {
       const [n1, n2, n3] = V.dims;
-      if (V.data.length < n1 * n2 * n3) throw new Error('The volume data do not match its grid dimensions.');
+      if (V.dims.length !== 3 || ![n1, n2, n3].every(k => Number.isInteger(k) && k > 0)) throw new Error('The grid needs three positive whole numbers of points.');
+      if (V.data.length !== n1 * n2 * n3) throw new Error('The grid has ' + n1 * n2 * n3 + ' points but ' + V.data.length + ' values.');
+      if (V.axes.length !== 3 || V.origin.length !== 3 || ![V.origin, ...V.axes].every(v => v && v.length === 3 && Array.from(v).every(Number.isFinite))) throw new Error('The grid needs an origin and three axis vectors of numbers.');
+      for (let k = 0; k < V.data.length; k++) if (!Number.isFinite(V.data[k])) throw new Error('The grid has a value that is not a number (point ' + (k + 1) + ').');
       const nm = String(V.name || 'grid').replace(/\W+/g, '_').replace(/^_+|_+$/g, '') || 'grid';
       L.push('BEGIN_BLOCK_DATAGRID_3D', '  ' + nm, '  BEGIN_DATAGRID_3D_' + nm, '    ' + n1 + ' ' + n2 + ' ' + n3,
         '  ' + V.origin.map(x => fs(+x, 18, 10)).join(''));
@@ -440,7 +477,7 @@
     const own = BM.elementFromAtomName, cnt = {};
     for (let i = 0; i < n; i++) {
       const rid = ctx.resIds && Number.isFinite(+ctx.resIds[i]) ? +ctx.resIds[i] : 1;
-      const rn = ctx.resNames && ctx.resNames[i] ? String(ctx.resNames[i]).trim() : 'MOL';
+      const rn = (ctx.resNames && ctx.resNames[i] ? String(ctx.resNames[i]).trim().replace(/\s+/g, '_') : '') || 'MOL';   // no line breaks in a fixed-width field
       const s = sym(ctx.Z[i]);
       cnt[s] = (cnt[s] || 0) + 1;
       if (own && ctx.Z[i] > 0 && own(names[i].slice(0, 5), rn.slice(0, 5)) !== s) names[i] = s + cnt[s];
@@ -456,11 +493,13 @@
   // ------------------------------------------------------------------ LAMMPS data (atomic style)
   function writeLammps(ctx) {
     check(ctx);
+    noDummies(ctx, 'LAMMPS data (it would give them the mass of hydrogen)');
     const n = ctx.Z.length, sp = speciesOrder(ctx.Z), type = new Map(sp.map((z, k) => [z, k + 1]));
     let xyz = new Float64Array(3 * n), lo = [0, 0, 0], lx, ly, lz, xy = 0, xz = 0, yz = 0, note = null;
     for (let k = 0; k < 3 * n; k++) xyz[k] = +ctx.xyz[k];
-    if (validCell(ctx.cell)) {
-      const C = ctx.cell.map(v => Array.from(v, Number));
+    if (periodicDims(ctx.cell) === 3) {
+      // a left-handed cell: one vector reversed (same lattice), so that the rotation below is not a reflection
+      const C = rightHanded(ctx.cell), flipped = det3(ctx.cell) < 0;
       const restricted = Math.abs(C[0][1]) < 1e-10 && Math.abs(C[0][2]) < 1e-10 && Math.abs(C[1][2]) < 1e-10 && C[0][0] > 0 && C[1][1] > 0 && C[2][2] > 0;
       if (restricted) { lx = C[0][0]; xy = C[1][0]; ly = C[1][1]; xz = C[2][0]; yz = C[2][1]; lz = C[2][2]; }
       else {
@@ -469,7 +508,7 @@
         yz = (b * c * Math.cos(al * RAD) - xy * xz) / ly; lz = Math.sqrt(Math.max(0, c * c - xz * xz - yz * yz));
         const I = inv3(C), N = [[lx, 0, 0], [xy, ly, 0], [xz, yz, lz]];
         for (let i = 0; i < n; i++) xyz.set(f2c(N, ...c2f(I, xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2])), 3 * i);
-        note = 'cell rotated into the LAMMPS orientation (a along x, b in the xy plane)' + (det3(C) < 0 ? ' and made right-handed' : '');
+        note = 'cell rotated into the LAMMPS orientation (a along x, b in the xy plane)' + (flipped ? ' and made right-handed' : '');
       }
     } else {
       const B = boxed(ctx, false);

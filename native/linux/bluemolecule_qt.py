@@ -37,7 +37,7 @@ import types
 from pathlib import Path
 
 APP_ID = 'org.bluemolecule.BlueMolecule'
-VERSION = '2.6.3'
+VERSION = '2.6.4'
 BINDINGS = ('PyQt6', 'PySide6', 'PyQt5')
 INLINE_LIMIT = 32 * 1024 * 1024     # files below this size go to the page in one piece
 
@@ -486,11 +486,15 @@ class Shell:
         profile.setPersistentStoragePath(str(data_dir() / 'qtwebengine'))
         profile.setCachePath(str(cache_dir() / 'qtwebengine'))
         settings = profile.settings()
-        for name in ('WebGLEnabled', 'Accelerated2dCanvasEnabled', 'LocalContentCanAccessFileUrls',
-                     'LocalStorageEnabled', 'JavascriptCanAccessClipboard'):
+        for name in ('WebGLEnabled', 'Accelerated2dCanvasEnabled', 'LocalStorageEnabled', 'JavascriptCanAccessClipboard'):
             attr = E(Q.QWebEngineSettings, 'WebAttribute', name)
             if attr is not None:
                 settings.setAttribute(attr, True)
+        # the page is one self-contained file and gets files through the bridge: it never needs to read other
+        # file:// URLs (Qt allows that by default), so a script that got into it could not read local files either
+        attr = E(Q.QWebEngineSettings, 'WebAttribute', 'LocalContentCanAccessFileUrls')
+        if attr is not None:
+            settings.setAttribute(attr, False)
         profile.downloadRequested.connect(self.download)
 
         self.window = win = self.C.Window(self)
@@ -568,7 +572,8 @@ class Shell:
             self.Q.QDesktopServices.openUrl(url)
             return False
         if not is_main_frame:
-            return True
+            # the viewer has no frames of its own: only blank, blob: and data: frames, never a web page or a local file
+            return scheme in ('about', 'blob', 'data')
         if scheme == 'file':
             path = url.toLocalFile()
             if path and os.path.realpath(path) != os.path.realpath(str(self.html)):

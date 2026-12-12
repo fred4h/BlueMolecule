@@ -525,6 +525,35 @@ test('XTC', () => {
   eq(cut.frames.length, 1, 'truncated file keeps complete frames');
 });
 
+// ---------------------------------------------------------------------- 2.6.4
+test('2.6.4 mmCIF alternate locations keep every atom', () => {
+  const head = 'data_t\nloop_\n' + ['group_PDB', 'id', 'type_symbol', 'label_atom_id', 'label_alt_id', 'label_comp_id', 'label_asym_id', 'label_seq_id',
+    'pdbx_PDB_ins_code', 'Cartn_x', 'Cartn_y', 'Cartn_z', 'occupancy', 'auth_seq_id', 'auth_asym_id'].map(t => '_atom_site.' + t).join('\n') + '\n';
+  let ds = BM.parseFile('m.cif', head + 'ATOM 1 C CA A ALA A 1 ? 1 2 3 0.5 1 A\nATOM 2 C CB B ALA A 1 ? 4 5 6 0.5 1 A\nATOM 3 N N . ALA A 1 ? 7 8 9 1.0 1 A\n');
+  arrEq(ds.frames[0].atomNames, ['CA', 'CB', 'N'], 'CA (alt A), CB (alt B only) and N are all kept');
+  ds = BM.parseFile('m.cif', head + 'ATOM 1 C CA A ALA A 1 ? 1 2 3 0.3 1 A\nATOM 2 C CA B ALA A 1 ? 4 5 6 0.7 1 A\nATOM 3 N N . ALA A 1 ? 7 8 9 1.0 1 A\n');
+  ok(ds.frames[0].Z.length === 2 && ds.frames[0].xyz[0] === 4, 'the location with the highest occupancy is kept');
+  ok(ds.warnings.some(w => /highest occupancy .*1 atom record/.test(w)), 'and the skipped record is reported');
+});
+test('2.6.4 PSF, LAMMPS, CIF and CJSON input checks', () => {
+  const psf = 'PSF\n\n       1 !NTITLE\n REMARKS t\n\n       2 !NATOM\n       1 A    1    WAT  OH2  OT    -0.834000       15.9994           0\n' +
+    '       2 A    1    WAT  H1   HT     0.417000        1.0080           0\n\n       2 !NBOND: bonds\n       1       2\n\n       1 !NTHETA: angles\n       1       2       1\n';
+  const p = BM.parseFile('t.psf', psf);
+  ok(JSON.stringify(p.bonds) === '[[0,1,1]]' && p.warnings.some(w => /announces 2 bonds but holds 1/.test(w)), 'PSF: a truncated bond list does not take the angles: ' + JSON.stringify(p.bonds));
+  const head = 'LAMMPS data\n\n3 atoms\n2 atom types\n\n0 10 xlo xhi\n0 10 ylo yhi\n0 10 zlo zhi\n\nMasses\n\n1 16.0\n2 1.0\n\nAtoms\n\n';
+  const l = BM.parseFile('x.data', head + '1 1 -1 0 0 0\n2 2 0 0 0 1\n3 2 1 0 1 0\n');
+  ok(l.meta.atomStyle === 'charge' && JSON.stringify(Array.from(l.frames[0].Z)) === '[8,1,1]', 'LAMMPS: whole-number charges are read as atom style charge');
+  arrEq(l.charges.LAMMPS, [-1, 0, 1], 'LAMMPS: the charges');
+  const cif = 'data_x\n_cell_length_a 5.64\n_cell_length_b 5.64\n_cell_length_c 5.64\nloop_\n_atom_site_label\n_atom_site_type_symbol\n_atom_site_fract_x\n' +
+    '_atom_site_fract_y\n_atom_site_fract_z\nNa1 Na 0 0 0\nCl1 Cl 0.5 0.5\n';
+  ok(BM.parseFile('n.cif', cif).warnings.some(w => /last row has 4 of 5 values/.test(w)), 'CIF: a cut atom_site loop is reported');
+  const occ = cif.replace('_atom_site_fract_z\n', '_atom_site_fract_z\n_atom_site_occupancy\n').replace('Na1 Na 0 0 0\nCl1 Cl 0.5 0.5\n', 'Na1 Na 0 0 0 1.5\nCl1 Cl 0.5 0.5 0.5 1\n');
+  ok(BM.parseFile('o.cif', occ).warnings.some(w => /1 site\(s\) have an occupancy below 0 or above 1/.test(w)), 'CIF: an occupancy of 1.5 is reported');
+  let msg = '';
+  try { BM.parseFile('c.cjson', JSON.stringify({ chemicalJson: 1, atoms: { elements: { number: [8, 1, 1] }, coords: { '3d': [0, 0, 0, null, 0, 1, 0, 1, 0] } } })); } catch (e) { msg = e.message; }
+  ok(/coordinate of atom 2 is null/.test(msg), 'CJSON: a null coordinate is refused: ' + msg);
+});
+
 // ---------------------------------------------------------------------- summary
 console.log('\nBlueMolecule structure-reader tests: ' + pass + ' passed, ' + fail + ' failed');
 if (fail) { for (const f of failures) console.log('  FAIL ' + f); process.exit(1); }

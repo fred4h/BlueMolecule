@@ -294,6 +294,13 @@ for (const f of ['molpro_water_optfreq.out', 'dalton_water_optfreq.out', 'dalton
   });
 }
 
+test('2.6.4 Molpro Mulliken charges with a dummy atom in the geometry', () => {
+  const row = '   3  H2      1.00    0.000000000   -1.434419274   -0.888516855\n';
+  const t = read('molpro_water_optfreq.out').replace(row, row + '   4  X       0.00    0.000000000    0.000000000    2.000000000\n');
+  const ds = BM.parseFile('water.out', t);
+  arrNear(ds.charges.Mulliken, [-0.449, 0.2245, 0.2245, 0], 1e-9, 'the real atoms keep their charges (they used to become zeros)');
+});
+
 console.log(failures.length ? failures.map(f => '  FAIL ' + f).join('\n') + '\n' : '');
 console.log('BlueMolecule 2.3 reader tests: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

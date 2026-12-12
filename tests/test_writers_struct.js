@@ -271,6 +271,105 @@ test('SMILES', () => {
   eq(BM.chem.parseSmiles(guessed).atoms.length, 7, 'bonds perceived when none are given: ' + guessed);
 });
 
+// ---------------------------------------------------------------------- 2.6.4: writers check their input
+function throwsRe(fn, re, msg) {
+  try { fn(); ok(false, msg + ': no error'); } catch (e) { ok(re.test(e.message), msg + ': "' + e.message + '"'); }
+}
+test('2.6.4 every Save As format refuses non-finite coordinates', () => {
+  for (const f of BM.saveFormats) {
+    if (f.id === 'cube' || f.id === 'xyz-traj') continue;
+    throwsRe(() => f.write({ Z: [8, 1], xyz: [NaN, 0, 0, 1, 0, 0], bonds: [], title: 't' }), /not a number/, f.id + ' NaN');
+    throwsRe(() => f.write({ Z: [8, 1], xyz: [0, 0, 0, Infinity, 0, 0], bonds: [], title: 't' }), /not a number/, f.id + ' Infinity');
+  }
+  throwsRe(() => BM.saveFormats.find(f => f.id === 'xyz-traj').write({ Z: [8], xyz: [0, 0, 0], frames: [{ Z: [8], xyz: [NaN, 0, 0] }] }, true), /not a number/, 'xyz-traj frame');
+});
+test('2.6.4 writer API input checks', () => {
+  const W = BM.writers, S = BM.structWriters, w3 = { Z: [8, 1, 1], xyz: [0, 0, 0, 0.96, 0, 0, -0.24, 0.93, 0] };
+  throwsRe(() => W.xyz({ Z: [6.5, 1], xyz: [0, 0, 0, 1, 0, 0] }), /atomic number 6\.5/, 'fractional Z');
+  throwsRe(() => W.xyz({ Z: [119], xyz: [0, 0, 0] }), /atomic number 119/, 'Z 119');
+  throwsRe(() => W.xyz({ Z: [-5], xyz: [0, 0, 0] }), /atomic number -5/, 'negative Z');
+  throwsRe(() => W.xyz({ Z: [8], xyz: [0, 0, 0, 9, 9, 9] }), /three coordinates per atom/, 'xyz longer than 3n');
+  for (const k of ['xyz', 'mol', 'pdb', 'gaussianInput', 'orcaInput']) throwsRe(() => W[k]({ Z: [], xyz: [] }), /no atoms/, k + ' with no atoms');
+  throwsRe(() => S.mol2({ Z: [8, 1], xyz: [0, 0, 0, 1, 0, 0], bonds: [[0, 5, 1]] }), /does not join/, 'Mol2 bond to atom 6 of 2');
+  throwsRe(() => S.sdf({ Z: [8, 1], xyz: [0, 0, 0, 1, 0, 0], bonds: [[0, 0, 1]] }), /does not join/, 'SDF self-bond');
+  throwsRe(() => W.mol({ Z: [8, 1], xyz: [0, 0, 0, 1, 0, 0], bonds: [[-1, 1, 1]] }), /does not join/, 'Mol negative index');
+  throwsRe(() => S.sdf({ Z: [8], xyz: [0, 0, 0], bonds: [], formalCharges: [0.5] }), /formal charge 0\.5/, 'SDF fractional formal charge');
+  throwsRe(() => S.sdf({ Z: [8], xyz: [0, 0, 0], bonds: [], formalCharges: [10000] }), /formal charge 10000/, 'SDF huge formal charge');
+  throwsRe(() => W.gaussianInput(Object.assign({ charge: 0.5 }, w3)), /charge must be an integer/, 'gaussianInput charge 0.5');
+  throwsRe(() => W.gaussianInput(Object.assign({ multiplicity: 0 }, w3)), /multiplicity must be 1/, 'gaussianInput multiplicity 0');
+  has(W.gaussianInput(Object.assign({ route: '   ' }, w3)), '#p sp hf/sto-3g', 'blank route = default route');
+  has(W.orcaInput(Object.assign({ keywords: '   ' }, w3)), '! HF def2-SVP', 'blank keywords = default keywords');
+  throwsRe(() => W.orcaInput(Object.assign({ maxcore: -5 }, w3)), /maxcore must be a positive/, 'orcaInput maxcore -5');
+  throwsRe(() => W.orcaInput(Object.assign({ nprocs: Infinity }, w3)), /processors must be a positive/, 'orcaInput nprocs Infinity');
+  const P = id => BM.inputPrograms.find(p => p.id === id);
+  throwsRe(() => P('psi4').write(Object.assign({ charge: true }, w3)), /charge must be an integer/, 'job() charge true');
+  throwsRe(() => P('psi4').write(Object.assign({ charge: [2] }, w3)), /charge must be an integer/, 'job() charge [2]');
+  throwsRe(() => P('gaussian').write(Object.assign({ charge: '1e21' }, w3)), /charge must be an integer/, 'job() charge 1e21');
+  throwsRe(() => P('gaussian').write(Object.assign({ nprocs: Infinity }, w3)), /processors must be a positive/, 'job() nprocs Infinity');
+  // the cell: refused when damaged; a cell with fewer than three periodic directions still gets a box
+  throwsRe(() => W.pdb(Object.assign({ cell: [[5, 0, 0], [5, 0, 0], [0, 0, 5]] }, w3)), /parallel or lie in a plane/, 'PDB parallel cell');
+  throwsRe(() => W.pdb(Object.assign({ cell: [[5, 0, 0]] }, w3)), /not three vectors/, 'PDB one-vector cell');
+  throwsRe(() => W.pdb(Object.assign({ cell: [[100000, 0, 0], [0, 5, 0], [0, 0, 5]] }, w3)), /below 100000/, 'PDB cell too long for CRYST1');
+  throwsRe(() => W.gaussianInput(Object.assign({ cell: [[NaN, 0, 0], [0, 5, 0], [0, 0, 5]] }, w3)), /not three vectors/, 'Gaussian NaN Tv');
+  throwsRe(() => W.gaussianInput(Object.assign({ cell: [[Infinity, 0, 0], [0, 5, 0], [0, 0, 5]] }, w3)), /not three vectors/, 'Gaussian Infinity Tv');
+  eq((W.gaussianInput(Object.assign({ cell: [[5, 0, 0], [0, 6, 0], [0, 0, 0]] }, w3)).match(/^Tv/gm) || []).length, 2, 'Gaussian 2D cell keeps two Tv');
+  throwsRe(() => S.cif(Object.assign({ cell: [[5, 0, 0], [5, 0, 0], [0, 0, 5]], bonds: [] }, w3)), /flat/, 'CIF singular cell');
+  throwsRe(() => S.poscar(Object.assign({ cell: [[NaN, 0, 0], [0, 5, 0], [0, 0, 5]], bonds: [] }, w3)), /damaged/, 'POSCAR NaN cell');
+  has(S.cif(Object.assign({ cell: [[5, 0, 0], [0, 6, 0], [0, 0, 0]], bonds: [] }, w3)), 'only 2 periodic directions', 'CIF of a 2D cell says why it boxed');
+  // names, titles and the MOPAC keyword lines
+  const pdbAtoms = W.pdb(Object.assign({ atomNames: ['A\nB', 'H1', 'H2'], resNames: ['AB\nCD', 'X', 'X'] }, w3)).split('\n').filter(l => /^(ATOM|HETATM)/.test(l));
+  eq(pdbAtoms.length, 3, 'PDB: a newline in a name does not split the record');
+  eq(S.gro(Object.assign({ resNames: ['AB\nCD', 'X', 'X'], bonds: [] }, w3)).split('\n').length, 3 + 3 + 1, 'GRO: a newline in a residue name does not add a line');
+  const gm = P('gamess').write(Object.assign({ title: '$END', method: 'B3LYP', basis: '6-31G(d)' }, w3));
+  const gt = (gm.text || gm.files[0].text).split('\n'), di = gt.findIndex(l => /\$DATA/.test(l));
+  ok(di >= 0 && !/\$/.test(gt[di + 1]), 'GAMESS: a title "$END" does not end $DATA: ' + gt[di + 1]);
+  const longExtra = 'GNORM=0.01 PRECISE LARGE AUX(0,PRECISION=9) GEO-OK LET DISP SUPER BONDS LOCALIZE XYZ SINGLET THERMO ROT=1 MMOK NOINTER GRAPHF VECTORS ALLVEC';
+  const mo = P('mopac').write(Object.assign({ extra: longExtra }, w3)), ml = (mo.text || mo.files[0].text).split('\n');
+  ok(ml.slice(0, 3).every(l => l.length <= 80) && /\+$/.test(ml[0]), 'MOPAC: keyword lines of at most 80 characters: ' + ml.slice(0, 3).map(l => l.length).join(','));
+  throwsRe(() => P('mopac').write(Object.assign({ extra: (longExtra + ' ').repeat(3) }, w3)), /three lines/, 'MOPAC: too many keywords');
+  // solvent and method text
+  throwsRe(() => P('gaussian').write(Object.assign({ solvent: 'water) opt' }, w3)), /solvent "water\) opt" has characters/, 'Gaussian solvent with )');
+  throwsRe(() => P('xtb').write(Object.assign({ solvent: 'water; rm -rf $(id)' }, w3)), /has characters/, 'xtb solvent with ; and $( )');
+  has(JSON.stringify(P('orca').write(Object.assign({ solvent: '1,2-dichloroethane' }, w3))), 'CPCM(1,2-dichloroethane)', 'a solvent with commas and hyphens is fine');
+  throwsRe(() => P('gamess').write(Object.assign({ method: 'B3LYP EmpiricalDispersion=GD3BJ' }, w3)), /one keyword \("B3LYP"\)/, 'GAMESS extra method words');
+  throwsRe(() => P('qchem').write(Object.assign({ method: 'B3LYP-D3BJ extra words' }, w3)), /one keyword/, 'Q-Chem extra method words');
+  throwsRe(() => P('psi4').write(Object.assign({ method: "B3LYP');" }, w3)), /characters that Psi4/, 'Psi4 quote in the method');
+});
+test('2.6.4 periodic writers: handedness and dummy atoms', () => {
+  const S = BM.structWriters, cell = [[-5, 1, 0], [0, 5, 0], [0, 0, 5]];   // left-handed (det −125)
+  const xyz = [1, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 2.5];
+  const vol = x => { const a = [0, 1, 2].map(d => x[3 + d] - x[d]), b = [0, 1, 2].map(d => x[6 + d] - x[d]), c = [0, 1, 2].map(d => x[9 + d] - x[d]);
+    return a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]); };
+  for (const [k, name] of [['cif', 't.cif'], ['lammps', 't.data'], ['poscar', 't.vasp'], ['xsf', 't.xsf']]) {
+    const back = BM.parseFile(name, S[k]({ Z: [6, 1, 8, 9], xyz, cell, bonds: [] })).frames[0].xyz;
+    ok(Math.abs(vol(Array.from(back)) - vol(xyz)) < 1e-6, k + ': a left-handed cell keeps the structure (not its mirror image): ' + vol(Array.from(back)).toFixed(3));
+  }
+  // POSCAR keeps them as species X on purpose: BlueMolecule (and ASE) read X back as a dummy atom
+  for (const k of ['lammps', 'qe', 'cp2k']) throwsRe(() => S[k]({ Z: [0, 8], xyz: [0, 0, 0, 1, 1, 1], cell: [[5, 0, 0], [0, 5, 0], [0, 0, 5]], bonds: [] }), /dummy atom/, k + ' refuses dummy atoms');
+  const big = S.sdf({ Z: [8], xyz: [1e6, 0, 0], bonds: [] });
+  has(big, 'V3000', 'SDF: a coordinate too wide for V2000 gives a V3000 block');
+  const rb = BM.parseFile('b.sdf', big).frames[0];
+  ok(rb.Z[0] === 8 && rb.xyz[0] === 1e6, 'SDF V3000 reads back as O at 1e6');
+});
+test('2.6.4 Molden, Cube, XSF and CJSON keep only real numbers', () => {
+  const Q = BM.qcWriters, S = BM.structWriters, w2 = { Z: [8, 1], xyz: [0, 0, 0, 1, 0, 0] };
+  throwsRe(() => Q.molden({ Z: [8, 1], xyz: [NaN, 0, 0, 1, 0, 0] }), /not a number/, 'Molden NaN coordinate');
+  const mode = [0, 0, 0, 1, 0, 0];
+  throwsRe(() => Q.molden(Object.assign({ vibrations: { freqs: [100, 200], modes: [mode], frameIndex: 0 } }, w2)), /2 frequencies but 1 normal modes/, 'Molden: freqs and modes differ');
+  throwsRe(() => Q.molden(Object.assign({ vibrations: { freqs: [NaN], modes: [mode], frameIndex: 0 } }, w2)), /frequency has a value that is not a number/, 'Molden NaN frequency');
+  ok(!/\[INT\]/.test(Q.molden(Object.assign({ vibrations: { freqs: [100], modes: [mode], ir: [NaN], frameIndex: 0 } }, w2))), 'Molden: no [INT] when an intensity is missing');
+  const vol = o => Object.assign({ dims: [1, 1, 1], origin: [0, 0, 0], axes: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], data: new Float32Array([1]) }, o);
+  throwsRe(() => Q.cube(Object.assign({ volume: vol({ dims: [0, 1, 1], data: new Float32Array(0) }) }, w2)), /positive whole numbers/, 'cube dims 0');
+  throwsRe(() => Q.cube(Object.assign({ volume: vol({ data: new Float32Array([1, 2, 3]) }) }, w2)), /1 points but 3 values/, 'cube extra values');
+  throwsRe(() => Q.cube(Object.assign({ volume: vol({ mo: 1.5 }) }, w2)), /orbital number/, 'cube MO 1.5');
+  throwsRe(() => Q.cube(Object.assign({ volume: vol({ data: new Float32Array([NaN]) }) }, w2)), /not a number/, 'cube NaN value');
+  throwsRe(() => Q.cube(Object.assign({ volume: vol({ origin: [NaN, 0, 0] }) }, w2)), /not a number/, 'cube NaN origin');
+  throwsRe(() => S.xsf(Object.assign({ volume: vol({ dims: [0, 2, 2], data: new Float32Array(0) }) }, w2)), /positive whole numbers/, 'XSF dims 0');
+  throwsRe(() => S.xsf(Object.assign({ volume: vol({ axes: [[1, 0, 0]] }) }, w2)), /three axis vectors/, 'XSF one axis');
+  const cj = JSON.parse(S.cjson(Object.assign({ bonds: [], charges: { Mulliken: [NaN, 0.5], Hirshfeld: [-0.3, 0.3] } }, w2)));
+  ok(!cj.partialCharges.Mulliken && cj.partialCharges.Hirshfeld, 'CJSON leaves out a charge set with a missing value');
+});
+
 // ---------------------------------------------------------------------- summary
 console.log('\nBlueMolecule structure-writer tests: ' + pass + ' passed, ' + fail + ' failed');
 if (fail) { for (const f of failures) console.log('  FAIL ' + f); process.exit(1); }
