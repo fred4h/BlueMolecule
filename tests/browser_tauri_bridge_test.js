@@ -107,14 +107,16 @@ function mockTauri(files, opts) {
   check(helpButtons.includes('Check for updates…'), 'Help offers Check for updates: ' + helpButtons.join(', '));
   await page.click('#dlg .dlg-foot button:has-text("Check for updates")');
   await page.waitForFunction(() => /2\.0\.1 is available/.test(document.querySelector('#dlg .dlg-head').textContent));
-  const upd = await page.$eval('#dlg', e => ({ text: e.textContent.replace(/\s+/g, ' '), notesHtml: e.querySelector('.upd-notes').innerHTML }));
-  check(/You have version 2\.0\.0; this one was released on 2026-12-01/.test(upd.text) && /Check for updates when BlueMolecule starts/.test(upd.text), 'the update dialog: versions, date, the opt-in box');
+  const upd = await page.$eval('#dlg', e => ({ text: e.textContent.replace(/\s+/g, ' '), notesHtml: e.querySelector('.upd-notes').innerHTML,
+    ticked: e.querySelector('[data-upd="auto"]').checked }));
+  check(/You have version 2\.0\.0; this one was released on 2026-12-01/.test(upd.text) && /Check for updates when BlueMolecule starts/.test(upd.text), 'the update dialog: versions, date, the start-up box');
+  check(upd.ticked, 'the start-up check is ticked unless unticked before');
   check(upd.notesHtml.includes('&lt;b&gt;things&lt;/b&gt;') && !upd.notesHtml.includes('<b>'), 'release notes are shown as text, never as markup');
   check(/• one\n• two in x\.log, see the guide$/.test(await page.$eval('#dlg .upd-notes', e => e.textContent)), 'release notes without their Markdown marks: ' + JSON.stringify(await page.$eval('#dlg .upd-notes', e => e.textContent)));
   await page.check('#dlg [data-upd="auto"]');
   await page.click('#dlg .dlg-foot button:has-text("Install and restart")');
   await sleep(150);
-  check(await page.evaluate(() => window.__installed === true && localStorage.getItem('bluemolecule.updates.auto') === '1'), 'Install and restart installs; the start-up check is now on');
+  check(await page.evaluate(() => window.__installed === true && localStorage.getItem('bluemolecule.updates.atStart') === '1'), 'Install and restart installs; the start-up check stays on');
   await page.context().close();
 
   console.log('a .deb installation is updated from the Releases page');
@@ -140,18 +142,20 @@ function mockTauri(files, opts) {
   await page.context().close();
 
   console.log('start-up check and cancelled dialog');
+  // a first start (nothing stored), and one after 2.6.4 stored the box unticked under the old key: both check
   page = await open(mockTauri([], { dialogCancel: true, updates: true, update: { supported: true, available: true, current: '2.0.0', version: '2.1.0' } }),
-    `try { localStorage.setItem('bluemolecule.updates.auto', '1'); } catch (e) {}`);
+    `try { localStorage.setItem('bluemolecule.updates.auto', '0'); } catch (e) {}`);
   const nDocs = await page.evaluate(() => BM.app.state.docs.length);
   await page.evaluate(() => BM.app.openDialog());
   await sleep(200);
   check(await page.evaluate(n => BM.app.state.docs.length === n, nDocs), 'a cancelled Open dialog opens nothing');
   await page.waitForFunction(() => /2\.1\.0 is available/.test(document.querySelector('#toast').textContent), null, { timeout: 15000 });
-  check(true, 'with the box ticked, start-up tells about a new version');
+  check(true, 'by default, start-up tells about a new version');
   await page.context().close();
-  page = await open(mockTauri([], { updates: true, update: { supported: true, available: true, current: '2.0.0', version: '2.1.0' } }));
+  page = await open(mockTauri([], { updates: true, update: { supported: true, available: true, current: '2.0.0', version: '2.1.0' } }),
+    `try { localStorage.setItem('bluemolecule.updates.atStart', '0'); } catch (e) {}`);
   await sleep(9000);
-  check(!(await page.evaluate(() => window.__calls.some(c => c[0] === 'bm_update_check'))), 'without it, BlueMolecule never checks by itself');
+  check(!(await page.evaluate(() => window.__calls.some(c => c[0] === 'bm_update_check'))), 'with the box unticked, BlueMolecule never checks by itself');
   await page.context().close();
 
   console.log('self-test script');
