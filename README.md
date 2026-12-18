@@ -50,7 +50,7 @@
 - **Large files.** Outputs of hundreds of megabytes are read in chunks, and Gaussian and ORCA outputs of several gigabytes (QM/MM jobs on whole proteins) are condensed while they are read. For files of 1 GB and more, a dialog lets you choose what to load: every Nth step or frame, a range, or the last N, and which vibrations to animate.
 - **MD trajectories.** Amber (prmtop with text or NetCDF coordinates and trajectories), CHARMM/NAMD (PSF, DCD), GROMACS (GRO, TRR, XTC) and LAMMPS, read in slices when they are long.
 - **Its own window.** A desktop program for Linux, Windows and macOS, with an installer, **Open with** entries for chemistry files and a built-in updater. The single HTML file also works in any modern browser.
-- **Private by design.** Nothing is uploaded. BlueMolecule uses the network only when you ask: to check for updates, and to download from PubChem or the PDB once you have allowed it. A download sends only the name or ID you typed.
+- **Private by design.** Nothing is uploaded. BlueMolecule uses the network for two things: to check GitHub for updates (once at start-up, which you can switch off, and whenever you ask), and to download from PubChem or the PDB once you have allowed it. A download sends only the name or ID you typed.
 
 <table>
   <tr>
@@ -110,7 +110,7 @@ not available.
 
 ## Status
 
-BlueMolecule 2.6.4 is the current release (1.4.1 was the first public one). The automated test suite has about
+BlueMolecule 2.6.5 is the current release (1.4.1 was the first public one). The automated test suite has about
 37,600 checks in 48 suites, 24,500 of them from cutting example outputs as a running job would leave them:
 - format readers and writers against example files;
 - chemistry routines;

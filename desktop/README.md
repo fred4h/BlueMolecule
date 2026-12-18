@@ -35,6 +35,6 @@ src-tauri/target/release/bluemolecule --self-test=$PWD/report.json ../tests/fixt
 
 ## Updates
 
-Release builds check GitHub for a newer release only when you ask (Help → Check for updates) or tick the start-up
-check. An update is installed only if its signature matches BlueMolecule's public key, which release builds get as
+Release builds check GitHub for a newer release once at start-up (unless the box in Help → Check for updates is
+unticked) and whenever you ask. An update is installed only if its signature matches BlueMolecule's public key, which release builds get as
 `BM_UPDATER_PUBKEY`; the private key is held by the maintainer alone. Other builds cannot update themselves.

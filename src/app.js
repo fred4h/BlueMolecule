@@ -17,7 +17,7 @@
     cartoon: { bg: 'white', material: 'flat', ao: 0, outline: 2, dof: 0, shadows: false, floor: false, gradient: false, fog: false }
   };
   const FX_KEYS = ['material', 'ao', 'outline', 'dof', 'shadows', 'floor', 'gradient'];
-  const VERSION = '2.6.4';
+  const VERSION = '2.6.5';
   const esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const isNum = v => typeof v === 'number' && isFinite(v);
   const fx = (v, d) => (isNum(v) ? v.toFixed(d) : '—');
@@ -3314,13 +3314,15 @@
   }
 
   // ---------------- updates (the desktop app, issue #12) ----------------
-  const UPDATES_KEY = 'bluemolecule.updates.auto';
-  function updatesAuto() { try { return localStorage.getItem(UPDATES_KEY) === '1'; } catch (e) { return false; } }
+  // the start-up check is on unless unticked (2.6.5). A new key: until 2.6.4 the dialog stored the box unticked
+  // whenever it closed, so the old key's "0" says nothing about what the user chose
+  const UPDATES_KEY = 'bluemolecule.updates.atStart';
+  function updatesAuto() { try { return localStorage.getItem(UPDATES_KEY) !== '0'; } catch (e) { return true; } }
   /** Release notes are the release's Markdown: shown as plain text, without its emphasis, code and link marks. */
   const plainNotes = s => String(s).replace(/\r\n?/g, '\n').replace(/^#{1,6}\s+/gm, '').replace(/\*\*([^*\n]+)\*\*/g, '$1')
     .replace(/`([^`\n]+)`/g, '$1').replace(/\[([^\]\n]+)\]\((?:https?:[^)\s]+)\)/g, '$1').replace(/^(\s*)[-*]\s+/gm, '$1• ').trim();
   function setUpdatesAuto(on) { try { localStorage.setItem(UPDATES_KEY, on ? '1' : '0'); } catch (e) { /* ignore */ } }
-  /** Help → Check for updates (manual), or the opt-in check at start-up (quiet unless there is a new version). The
+  /** Help → Check for updates (manual), or the check at start-up, on unless unticked (quiet unless there is a new version). The
    *  check asks GitHub for the latest release; the update is installed only after its signature is checked. */
   async function checkUpdates(manual) {
     const up = BM.native && BM.native.updates;
@@ -3335,7 +3337,7 @@
     }
     status(r.available ? 'An update is available' : 'Ready');
     const box = r.supported === false ? '' : `<label class="upd-auto"><input type="checkbox" data-upd="auto"${updatesAuto() ? ' checked' : ''}> Check for updates when BlueMolecule starts</label>
-      <p class="note">A check asks GitHub for the latest release and sends nothing else. It never happens unless you ask or tick this box. (BlueMolecule's only other use of the network is Download, from PubChem and the PDB, which is off until you allow it.)</p>`;
+      <p class="note">A check asks GitHub for the latest release and sends nothing else. With this box ticked, BlueMolecule checks once each time it starts and only tells you about a new version: nothing is downloaded until you choose to. Untick it to check only when you ask. (BlueMolecule's only other use of the network is Download, from PubChem and the PDB, which is off until you allow it.)</p>`;
     const keep = form => { const c = form.querySelector('[data-upd="auto"]'); if (c) setUpdatesAuto(c.checked); };
     if (r.available) {
       dialog(`BlueMolecule ${esc(r.version)} is available`, `<p>You have version ${esc(r.current)}${r.date ? '; this one was released on ' + esc(String(r.date).slice(0, 10)) : ''}.</p>

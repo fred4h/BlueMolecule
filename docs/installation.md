@@ -24,7 +24,7 @@ They all contain the same viewer. Everything runs on your computer and files are
 ### The .deb package (Ubuntu, Kubuntu, Debian…)
 
 ```bash
-sudo apt install ./BlueMolecule_2.6.4_amd64.deb
+sudo apt install ./BlueMolecule_2.6.5_amd64.deb
 ```
 
 This installs the `bluemolecule` command, a menu entry under Science / Education, and the chemistry file types:
@@ -39,8 +39,8 @@ Debian 12 and later. Uninstall with `sudo apt remove blue-molecule` (the package
 ### The AppImage (any distribution)
 
 ```bash
-chmod +x BlueMolecule_2.6.4_amd64.AppImage
-./BlueMolecule_2.6.4_amd64.AppImage calc.log
+chmod +x BlueMolecule_2.6.5_amd64.AppImage
+./BlueMolecule_2.6.5_amd64.AppImage calc.log
 ```
 
 It brings its own libraries and needs nothing installed. Tools such as AppImageLauncher or Gear Lever add it to the
@@ -55,7 +55,7 @@ new window.
 
 ## Windows
 
-1. Run `BlueMolecule_2.6.4_x64-setup.exe`. If Windows says it protected your PC, click **More info → Run anyway**.
+1. Run `BlueMolecule_2.6.5_x64-setup.exe`. If Windows says it protected your PC, click **More info → Run anyway**.
 2. The installer needs **no administrator rights**. It installs for your user, in `%LOCALAPPDATA%\BlueMolecule`,
    adds BlueMolecule to the **Start menu**, and adds **Open with → BlueMolecule** for chemistry files: Gaussian
    `.log`/`.gjf`, ORCA `.out`/`.inp`, `.xyz`, `.fchk`, `.cube`, `.molden`, `.pdb`, `.cif`, `.sdf`, `.mol2`, `.gro`
@@ -66,7 +66,7 @@ Uninstall in **Settings → Apps → Installed apps → BlueMolecule**. This als
 
 ## macOS
 
-1. Open `BlueMolecule_2.6.4_universal.dmg` and drag **BlueMolecule** to **Applications**.
+1. Open `BlueMolecule_2.6.5_universal.dmg` and drag **BlueMolecule** to **Applications**.
 2. The first time, macOS says it cannot check the app for malicious software (it is not notarized):
    - **macOS 15 Sequoia and later:** try to open it once, then go to **System Settings → Privacy & Security**,
      scroll down to the message about BlueMolecule and click **Open Anyway**.
@@ -80,9 +80,11 @@ Uninstall in **Settings → Apps → Installed apps → BlueMolecule**. This als
 release notes and, when you agree, downloads it, checks its signature, installs it and restarts. The signature is
 made with a key that only BlueMolecule's maintainer holds, so a damaged or altered download is never installed.
 
-Checking happens only when you ask. In the same dialog you can tick **Check for updates when BlueMolecule starts**;
-it is off until you do. BlueMolecule's only other use of the network is **Download**, from PubChem and the PDB, which
-is off until you allow it ([user guide](user-guide.md#downloading-from-pubchem-and-the-pdb)).
+BlueMolecule also checks once each time it starts, about 8 seconds after opening. If there is a newer version, a short
+notice says so; nothing is downloaded until you choose Help → Check for updates and install it. To check only when
+you ask, untick **Check for updates when BlueMolecule starts** in that dialog. BlueMolecule's only other use of the
+network is **Download**, from PubChem and the PDB, which is off until you allow it
+([user guide](user-guide.md#downloading-from-pubchem-and-the-pdb)).
 
 On Linux, the AppImage updates itself. A `.deb` installation is updated by installing the new `.deb`: the update
 dialog then offers to open the Releases page instead.
