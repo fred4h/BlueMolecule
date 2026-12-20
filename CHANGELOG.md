@@ -3,6 +3,14 @@
 BlueMolecule is [vibe-coded](docs/vibe-coding.md). Each version below was written by an AI assistant from the
 author's requests and bug reports.
 
+## 2.6.5 (December 2026): update check at start-up by default
+
+- The desktop app now checks GitHub for a newer version each time it starts, about 8 seconds after opening, and says so
+  in a short notice when there is one. Nothing is downloaded until you choose **Help → Check for updates** and install
+  it. To check only when you ask, untick **Check for updates when BlueMolecule starts** in that dialog.
+- The setting starts afresh: until 2.6.4 the box was saved unticked every time the update dialog closed, so that is not
+  taken as a choice. If you had unticked it on purpose, untick it once more.
+
 ## 2.6.4 (December 2026): fixes from two testers' reports
 
 Two testers' reports, filed as GitHub issues #46 and #47, were checked against 2.6.3; these are the fixes.
