@@ -1,0 +1,7 @@
+run 50873252167
+commit fb7fc53316b7982db4dd82c83db3b4421c36af10
+branch main
+build result abandoned
+url https://github.com/fred4h/BlueMolecule/actions/runs/50873252167
+report-linux: exit=0 seconds=9 peak=1092MB
+report-windows: exit=0 seconds=28 peak=703MB
