@@ -1,0 +1,106 @@
+
+(bluemolecule:8206): dbind-WARNING **: 19:15:52.363: AT-SPI: Error retrieving accessibility bus address: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activating service name='org.freedesktop.portal.Desktop' requested by ':1.1' (uid=1001 pid=8206 comm="desktop/src-tauri/target/release/bluemolecule --se" label="unconfined")
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activating service name='org.freedesktop.portal.Documents' requested by ':1.2' (uid=1001 pid=8211 comm="/usr/libexec/xdg-desktop-portal " label="unconfined")
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activating service name='org.freedesktop.impl.portal.PermissionStore' requested by ':1.3' (uid=1001 pid=8216 comm="/usr/libexec/xdg-document-portal " label="unconfined")
+dbus-daemon[8181]: [session uid=1001 pid=8181] Successfully activated service 'org.freedesktop.impl.portal.PermissionStore'
+dbus-daemon[8181]: [session uid=1001 pid=8181] Successfully activated service 'org.freedesktop.portal.Documents'
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activating service name='org.freedesktop.impl.portal.desktop.gtk' requested by ':1.2' (uid=1001 pid=8211 comm="/usr/libexec/xdg-desktop-portal " label="unconfined")
+
+(xdg-desktop-portal-gtk:8230): Gtk-WARNING **: 19:15:52.457: cannot open display: 
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activated service 'org.freedesktop.impl.portal.desktop.gtk' failed: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activating service name='org.freedesktop.impl.portal.desktop.gtk' requested by ':1.2' (uid=1001 pid=8211 comm="/usr/libexec/xdg-desktop-portal " label="unconfined")
+
+(xdg-desktop-portal-gtk:8238): Gtk-WARNING **: 19:15:52.488: cannot open display: 
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activated service 'org.freedesktop.impl.portal.desktop.gtk' failed: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.489: Failed to create settings proxy: Error calling StartServiceByName for org.freedesktop.impl.portal.desktop.gtk: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.490: No skeleton to export
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activating service name='org.freedesktop.impl.portal.desktop.gtk' requested by ':1.2' (uid=1001 pid=8211 comm="/usr/libexec/xdg-desktop-portal " label="unconfined")
+
+(xdg-desktop-portal-gtk:8240): Gtk-WARNING **: 19:15:52.497: cannot open display: 
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activated service 'org.freedesktop.impl.portal.desktop.gtk' failed: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.498: Failed to create file chooser proxy: Error calling StartServiceByName for org.freedesktop.impl.portal.desktop.gtk: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.498: No skeleton to export
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activating service name='org.freedesktop.impl.portal.desktop.gtk' requested by ':1.2' (uid=1001 pid=8211 comm="/usr/libexec/xdg-desktop-portal " label="unconfined")
+
+(xdg-desktop-portal-gtk:8242): Gtk-WARNING **: 19:15:52.505: cannot open display: 
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activated service 'org.freedesktop.impl.portal.desktop.gtk' failed: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.506: Failed to create app chooser proxy: Error calling StartServiceByName for org.freedesktop.impl.portal.desktop.gtk: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.506: No skeleton to export
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activating service name='org.freedesktop.impl.portal.desktop.gtk' requested by ':1.2' (uid=1001 pid=8211 comm="/usr/libexec/xdg-desktop-portal " label="unconfined")
+
+(xdg-desktop-portal-gtk:8244): Gtk-WARNING **: 19:15:52.514: cannot open display: 
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activated service 'org.freedesktop.impl.portal.desktop.gtk' failed: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.515: Failed to create print proxy: Error calling StartServiceByName for org.freedesktop.impl.portal.desktop.gtk: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.515: No skeleton to export
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activating service name='org.freedesktop.impl.portal.desktop.gtk' requested by ':1.2' (uid=1001 pid=8211 comm="/usr/libexec/xdg-desktop-portal " label="unconfined")
+
+(xdg-desktop-portal-gtk:8246): Gtk-WARNING **: 19:15:52.522: cannot open display: 
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activated service 'org.freedesktop.impl.portal.desktop.gtk' failed: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.523: Failed to create notification proxy: Error calling StartServiceByName for org.freedesktop.impl.portal.desktop.gtk: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.523: No skeleton to export
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activating service name='org.freedesktop.impl.portal.desktop.gtk' requested by ':1.2' (uid=1001 pid=8211 comm="/usr/libexec/xdg-desktop-portal " label="unconfined")
+
+(xdg-desktop-portal-gtk:8248): Gtk-WARNING **: 19:15:52.530: cannot open display: 
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activated service 'org.freedesktop.impl.portal.desktop.gtk' failed: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.531: Failed to create inhibit proxy: Error calling StartServiceByName for org.freedesktop.impl.portal.desktop.gtk: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.531: No skeleton to export
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activating service name='org.freedesktop.impl.portal.desktop.gtk' requested by ':1.2' (uid=1001 pid=8211 comm="/usr/libexec/xdg-desktop-portal " label="unconfined")
+
+(xdg-desktop-portal-gtk:8250): Gtk-WARNING **: 19:15:52.538: cannot open display: 
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activated service 'org.freedesktop.impl.portal.desktop.gtk' failed: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.539: Failed to create access proxy: Error calling StartServiceByName for org.freedesktop.impl.portal.desktop.gtk: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.539: No skeleton to export
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activating service name='org.freedesktop.impl.portal.desktop.gtk' requested by ':1.2' (uid=1001 pid=8211 comm="/usr/libexec/xdg-desktop-portal " label="unconfined")
+
+(xdg-desktop-portal-gtk:8252): Gtk-WARNING **: 19:15:52.547: cannot open display: 
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activated service 'org.freedesktop.impl.portal.desktop.gtk' failed: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activating service name='org.freedesktop.impl.portal.desktop.gtk' requested by ':1.2' (uid=1001 pid=8211 comm="/usr/libexec/xdg-desktop-portal " label="unconfined")
+
+(xdg-desktop-portal-gtk:8254): Gtk-WARNING **: 19:15:52.555: cannot open display: 
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activated service 'org.freedesktop.impl.portal.desktop.gtk' failed: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.556: Failed to create access proxy: Error calling StartServiceByName for org.freedesktop.impl.portal.desktop.gtk: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.556: No skeleton to export
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.557: Failed connect to PipeWire: Couldn't connect to PipeWire
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activating service name='org.freedesktop.impl.portal.desktop.gtk' requested by ':1.2' (uid=1001 pid=8211 comm="/usr/libexec/xdg-desktop-portal " label="unconfined")
+
+(xdg-desktop-portal-gtk:8257): Gtk-WARNING **: 19:15:52.565: cannot open display: 
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activated service 'org.freedesktop.impl.portal.desktop.gtk' failed: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.566: Failed to create account proxy: Error calling StartServiceByName for org.freedesktop.impl.portal.desktop.gtk: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.566: No skeleton to export
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activating service name='org.freedesktop.impl.portal.desktop.gtk' requested by ':1.2' (uid=1001 pid=8211 comm="/usr/libexec/xdg-desktop-portal " label="unconfined")
+
+(xdg-desktop-portal-gtk:8259): Gtk-WARNING **: 19:15:52.573: cannot open display: 
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activated service 'org.freedesktop.impl.portal.desktop.gtk' failed: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.574: Failed to create email proxy: Error calling StartServiceByName for org.freedesktop.impl.portal.desktop.gtk: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.574: No skeleton to export
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activating service name='org.freedesktop.impl.portal.desktop.gtk' requested by ':1.2' (uid=1001 pid=8211 comm="/usr/libexec/xdg-desktop-portal " label="unconfined")
+
+(xdg-desktop-portal-gtk:8261): Gtk-WARNING **: 19:15:52.581: cannot open display: 
+dbus-daemon[8181]: [session uid=1001 pid=8181] Activated service 'org.freedesktop.impl.portal.desktop.gtk' failed: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.582: Failed to create dynamic_launcher proxy: Error calling StartServiceByName for org.freedesktop.impl.portal.desktop.gtk: Process org.freedesktop.impl.portal.desktop.gtk exited with status 1
+
+** (/usr/libexec/xdg-desktop-portal:8211): WARNING **: 19:15:52.582: No skeleton to export
+dbus-daemon[8181]: [session uid=1001 pid=8181] Successfully activated service 'org.freedesktop.portal.Desktop'
