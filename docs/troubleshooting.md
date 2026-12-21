@@ -46,6 +46,9 @@ with `./uninstall.sh` from the unpacked 1.x folder ([details](installation.md#co
   Releases page update themselves; builds made elsewhere (for example the test builds of the cloud) do not.
 - **"A new release is probably still being prepared"** or **"no update for this system yet":** a release's files
   appear about ten minutes after it is published. Try again a little later.
+- **"The update did not carry a valid BlueMolecule signature" when updating 2.6.5 or earlier:** releases are signed
+  with a new key since 2.6.6, which older versions do not know. Download the new version once from the
+  [Releases page](https://github.com/fred4h/BlueMolecule/releases/latest); later updates install as before.
 - **"BlueMolecule could not reach GitHub":** the computer is offline, or a proxy or firewall blocks GitHub. Try
   again later, or download the new version from the Releases page.
 - **"The check did not succeed":** another failure; the dialog shows the updater's own message under it. Try again
