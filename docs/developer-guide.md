@@ -255,6 +255,13 @@ npx @tauri-apps/cli@2 signer generate -w ~/.tauri/bluemolecule.key
 - The private key `~/.tauri/bluemolecule.key` and its password go into the repository's **Settings → Secrets and
   variables → Actions** as `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Keep a copy
   somewhere safe: without it, installed copies can no longer be updated.
+- Before building, the release workflow signs a small file with the secret key and checks with
+  `tools/update_key_id.py` that its key ID is the one of `desktop/updater-key.pub`; if not, it stops and names both.
+
+Since 2.6.6 the key is 48E0FD7D8C1E163D (2.6.5 and earlier carried 32CC10D2EB151263). A new key reaches installed
+copies only through a version that carries it: copies with the old key must install that version by hand once.
+Changing the key while the old one is still in the secrets avoids this: release one version built with the new public
+key but signed with the old private key, then put the new private key in the secrets.
 
 The installers are not code-signed for Windows or notarized for macOS (the macOS app is signed ad hoc).
 

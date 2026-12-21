@@ -3,6 +3,16 @@
 BlueMolecule is [vibe-coded](docs/vibe-coding.md). Each version below was written by an AI assistant from the
 author's requests and bug reports.
 
+## 2.6.6 (December 2026): a new update key
+
+- Updates are now signed with a new key (key ID 48E0FD7D8C1E163D). BlueMolecule 2.6.5 and earlier only know the old
+  key, so they cannot install this version themselves: their update dialog says the update "did not carry a valid
+  BlueMolecule signature". Download 2.6.6 once from the Releases page; from then on, updates install from Help →
+  Check for updates (or the notice at start-up) as before.
+- Before it builds anything, the release workflow now checks that the signing key in the repository's secrets is the
+  one in `desktop/updater-key.pub` (`tools/update_key_id.py`), so a release can no longer be signed with a key that
+  installed copies do not know.
+
 ## 2.6.5 (December 2026): update check at start-up by default
 
 - The desktop app now checks GitHub for a newer version each time it starts, about 8 seconds after opening, and says so

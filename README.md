@@ -110,8 +110,8 @@ not available.
 
 ## Status
 
-BlueMolecule 2.6.5 is the current release (1.4.1 was the first public one). The automated test suite has about
-37,600 checks in 48 suites, 24,500 of them from cutting example outputs as a running job would leave them:
+BlueMolecule 2.6.6 is the current release (1.4.1 was the first public one). The automated test suite has about
+37,600 checks in 49 suites, 24,500 of them from cutting example outputs as a running job would leave them:
 - format readers and writers against example files;
 - chemistry routines;
 - the selection language;
