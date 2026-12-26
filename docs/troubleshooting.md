@@ -68,6 +68,26 @@ with `./uninstall.sh` from the unpacked 1.x folder ([details](installation.md#co
 - **"The PDB has no entry …, or no biological assembly for it":** check the ID; for an assembly, untick
   **biological assembly 1** to get the deposited coordinates.
 
+## Jobs on your servers
+
+- **"… cannot be reached":** check, in order:
+  - the service runs on the server (`systemctl --user status bluemolecule-jobs`);
+  - Tailscale, the VPN or the SSH tunnel is up on both sides;
+  - the address in **Jobs → Servers…** is right.
+
+  Jobs already sent keep running meanwhile. From your computer, `curl <address>/api/info` should answer with a
+  "token" error (401), which means the server was reached.
+- **A plain `http://` address does not connect** (except `http://127.0.0.1` through an SSH tunnel): the desktop app
+  may block plain http. Use HTTPS (`tailscale serve`, the server's own certificate or a proxy).
+- **"… does not accept the token":** copy it again from the server (`cat ~/.config/bluemolecule-jobs/token`).
+- **A program is missing in New job…, or marked "not set up":** run the server's check,
+  `python3 ~/.local/share/bluemolecule-jobs/bluemolecule-jobs.py --check`, and see
+  [Programs](../extensions/jobs-server/README.md#programs).
+- **A job failed:** **Log** shows `job.log`, with the setup messages and the program's errors, and the end of the
+  output.
+
+More in [Jobs](jobs.md) and the server's [troubleshooting](../extensions/jobs-server/README.md#troubleshooting).
+
 ## "Open With BlueMolecule" is missing for a file type
 
 On Linux and macOS, the installer registers `.xyz .cube .cub .fchk .fch .molden .mol .sdf .mol2 .pdb .ent .cif

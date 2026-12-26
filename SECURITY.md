@@ -2,14 +2,31 @@
 
 ## How BlueMolecule handles your files
 
-- **Everything runs on your computer.** BlueMolecule never uploads files. It uses the network only when you ask:
+- **Everything runs on your computer**, or on job servers you set up yourself. BlueMolecule uploads files only to
+  those servers, and only the jobs you send. It uses the network only when you ask:
   - the desktop program's update check (**Help → Check for updates…**, or at start-up if you tick that option): it
     asks GitHub for the latest release, and installs an update only after checking its signature against
     BlueMolecule's own key ([Updates](docs/installation.md#updates));
   - **Download** (PubChem and the PDB), which is off until you tick **Allow downloads** in its dialog. A download
     sends only the name, CID or PDB ID you typed, as part of the address, to `pubchem.ncbi.nlm.nih.gov` or
     `files.rcsb.org`, without cookies or a referrer, and only when you press **Download**. What comes back is read like a file you
-    opened ([Downloading](docs/user-guide.md#downloading-from-pubchem-and-the-pdb)).
+    opened ([Downloading](docs/user-guide.md#downloading-from-pubchem-and-the-pdb));
+  - **Jobs**, once you add a server of your own ([Jobs](docs/jobs.md)). BlueMolecule then talks only to the servers
+    you added. It sends them their token in a header (never a cookie), the inputs, command lines and files of the
+    jobs you send, and requests for job lists, logs and files. Their addresses and tokens are kept in the app's
+    settings on your computer, and job names, messages and file names from a server are escaped like text from files.
+- **The jobs server** (`extensions/jobs-server`), for the computer that runs your jobs:
+  - listens on `127.0.0.1` unless you change it; other computers reach it only through what you set up (Tailscale,
+    an SSH tunnel, HTTPS of its own or a proxy);
+  - answers only requests that carry its token (a random 256-bit value, compared in constant time) and, behind
+    `tailscale serve`, optionally only your Tailscale login;
+  - runs only the programs in its settings. Command lines are split into arguments and quoted before they run, so
+    shell syntax in them is refused, never run. File names cannot name folders, and files are read and written only
+    in the job's own folder;
+  - runs as your normal user; its installer never runs `sudo`.
+
+  The token gives what an SSH login would: whoever has it can run the configured programs as you. Keep it private
+  ([its security notes](extensions/jobs-server/README.md#security)).
 - **The desktop program** (2.0 and later):
   - reads only the files you opened (with the Open dialog, **Open with**, the command line or by dropping them on
     the window), and saves only where you choose in the Save dialog;
@@ -20,7 +37,7 @@
   before they are displayed. `tests/browser_xss_test.js` checks this with crafted files.
 - **Open Babel** is run as a separate program with an argument list, never through a shell. Format codes are
   validated, and options that could read or write other files are refused.
-- **The single HTML file** needs no network, except for downloads you ask for. **The launcher** of the Linux package (`launcher/bluemolecule.py`),
+- **The single HTML file** needs no network, except for downloads you ask for and the job servers you add. **The launcher** of the Linux package (`launcher/bluemolecule.py`),
   which opens it in a browser window from the command line, runs a small web server that:
   - listens on `127.0.0.1` only, so other computers cannot reach it;
   - puts every address under a random token that changes each session;

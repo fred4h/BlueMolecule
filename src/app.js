@@ -17,7 +17,7 @@
     cartoon: { bg: 'white', material: 'flat', ao: 0, outline: 2, dof: 0, shadows: false, floor: false, gradient: false, fog: false }
   };
   const FX_KEYS = ['material', 'ao', 'outline', 'dof', 'shadows', 'floor', 'gradient'];
-  const VERSION = '2.6.6';
+  const VERSION = '2.7.0';
   const esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const isNum = v => typeof v === 'number' && isFinite(v);
   const fx = (v, d) => (isNum(v) ? v.toFixed(d) : '—');
@@ -44,7 +44,7 @@
       crys: { n: [2, 2, 2], hkl: [1, 0, 0], layers: 4, vacuum: 15, shift: 0, margin: 10, scale: true }
     }
   };
-  let R = null, plot = null, ui = null;
+  let R = null, plot = null, ui = null, jobs = null;
 
   // ---------------- preferences ----------------
   function loadPrefs() {
@@ -634,13 +634,18 @@
       return null;
     }
   }
-  /** A document's data replaced by a new reading of the same file (Load other parts). */
-  function replaceData(d, data) {
+  /** A document's data replaced by a new reading of the same file (Load other parts). live: a newer reading of a
+   *  growing output (a job followed from the Jobs window) keeps the selection when the atoms are the same, and the
+   *  frame being looked at unless it was the last one (then the newest is shown). */
+  function replaceData(d, data, live) {
+    const old = d.data, n0 = old && old.frames[0] ? old.frames[0].Z.length : -1, n1 = data.frames[0] ? data.frames[0].Z.length : -2;
+    const keepSel = live && n0 === n1 ? d.selection.slice() : [], keepFrame = live && d.frameIndex < old.frames.length - 1 ? d.frameIndex : -1;
     stopAnim(true);
     d.data = data;
     d.frameIndex = Math.max(0, data.frames.length - 1);
     if (data.vibrations && data.vibrations.frameIndex < data.frames.length) d.frameIndex = data.vibrations.frameIndex;
-    d.selection = []; d.vibIndex = -1; d.stateIndex = -1; d.job = -1; d.convergedOnly = false;
+    if (keepFrame >= 0 && keepFrame < data.frames.length) d.frameIndex = keepFrame;
+    d.selection = keepSel; d.vibIndex = -1; d.stateIndex = -1; d.job = -1; d.convergedOnly = false;
     d.bonds.clear(); d._conv = null; d._prof = null; d._vibVec = null; d._animXyz = null; d.undo = []; d.redo = [];
     d.chargeScheme = firstChargeScheme(data);
     if (state.active === d) { refreshScene(true); renderDocs(); renderTabs(); renderPanel(); renderPlot(); renderPlaybar(); updateStatus(); }
@@ -2818,7 +2823,8 @@
   let dlgSeq = 0;
   function dialog(title, body, buttons, onOpen) {
     const dlg = $('#dlg'), form = $('#dlg-form'), seq = ++dlgSeq;
-    form.innerHTML = `<div class="dlg-head">${title}</div><div class="dlg-body">${body}</div><div class="dlg-foot">${buttons.map((b, i) => `<button type="button" class="btn ${b.primary ? 'primary' : ''}" data-dbtn="${i}">${b.label}</button>`).join('')}</div>`;
+    dlg.classList.remove('wide');   // a dialog that needs more room (Jobs) asks for it in onOpen
+    form.innerHTML = `<div class="dlg-head">${title}</div><div class="dlg-body">${body}</div><div class="dlg-foot">${buttons.map((b, i) => `<button type="button" class="btn ${b.primary ? 'primary' : ''} ${b.cls || ''}" data-dbtn="${i}">${b.label}</button>`).join('')}</div>`;
     $$('[data-dbtn]', form).forEach(btn => btn.addEventListener('click', async () => {
       const b = buttons[+btn.dataset.dbtn];
       const keep = b.onClick ? await b.onClick(form) : false;
@@ -2832,6 +2838,8 @@
    *  of a vibration being animated (a random point of its oscillation; Displace makes displaced geometries on purpose). */
   function geomFor(d) { const f = curFrame(d); return { Z: f.Z, xyz: f.xyz, f }; }
   const TASK_NAMES = { sp: 'Single point', opt: 'Optimization', freq: 'Frequencies', optfreq: 'Optimization + frequencies' };
+  /** Inputs the Jobs window can send to a job server as they are (calculation-dialog program -> server program). */
+  const RUNNABLE = { orca: 'orca', gaussian: 'gaussian' };
   function loadCalcPrefs() {
     const def = { program: 'gaussian', task: 'optfreq', nprocs: 8, memoryMB: 16000, methods: {}, bases: {} };
     try { const p = JSON.parse(localStorage.getItem('bluemolecule.calc') || '{}'); return Object.assign(def, p, { methods: Object.assign({}, p.methods), bases: Object.assign({}, p.bases) }); } catch (e) { return def; }
@@ -2974,6 +2982,8 @@
       for (const [id, chk] of [['route', 'useRoute'], ['kw', 'useKw']]) { const row = $(`[data-c-row="${id}"]`, form), c = V(form, chk); if (row && c) row.classList.toggle('hidden', !c.checked); }
       const btn = $('[data-dbtn="2"]', form);
       if (btn) btn.textContent = pair ? 'Save both' : p.ext ? 'Save .' + p.ext : (p.id === 'turbomole' ? 'Save coord' : 'Save');
+      const run = $('[data-dbtn="3"]', form);
+      if (run) run.classList.toggle('hidden', !RUNNABLE[p.id]);
       build(form);
     };
     const remember = form => {
@@ -2985,6 +2995,16 @@
       if (!V(form, 'basis').disabled) prefs.bases[p.id] = V(form, 'basis').value.trim();
       saveCalcPrefs(prefs);
     };
+    const runOn = !pair && jobs && jobs.hasServer() ? [{
+      label: 'Run on ' + esc(jobs.serverName()) + '…', cls: 'lead', onClick: form => {
+        if (!result) { toast('Fix the problem shown below the preview first.', true); return true; }
+        const p = prog(form);
+        remember(form);
+        jobs.newJob({ program: RUNNABLE[p.id], name: V(form, 'title').value.trim() || baseOf(form), inputName: baseOf(form) + '.' + (p.ext || 'inp'),
+          text: V(form, 'preview').value, threads: Math.max(1, parseInt(V(form, 'nprocs').value, 10) || 1) });
+        return true;
+      }
+    }] : [];
     dialog(pair ? 'Forward and reverse inputs' : 'Calculation input', body, [
       { label: 'Copy', onClick: form => { copyText(V(form, 'preview').value, pair ? 'Both inputs copied to the clipboard' : 'Input copied to the clipboard'); return true; } },
       { label: 'Cancel' },
@@ -3001,7 +3021,7 @@
           } else saveFile(baseOf(form) + '.' + (p.ext || 'inp'), text);
         }
       }
-    ], form => {
+    ].concat(runOn), form => {
       setProgram(form);
       // listen on the dialog body, which dialog() rebuilds each time: listeners on the shared form would pile up
       // and keep running for later dialogs with this document's (stale) geometry and route/keyword fields
@@ -3557,6 +3577,7 @@
     $('#btn-open-2').onclick = () => openDialog();
     $('#btn-open-3').onclick = () => openDialog();
     $('#btn-fetch').onclick = () => downloadDialog();
+    $('#btn-jobs').onclick = () => jobs && jobs.open();
     $('#btn-fetch-2').onclick = () => downloadDialog();
     $('#file-input').onchange = e => { openFiles(e.target.files); e.target.value = ''; };
     $('#file-input').addEventListener('cancel', () => { layersRequest = null; });
@@ -3910,6 +3931,7 @@
       doEdit, beginContinuousEdit, endContinuousEdit, afterPositions, frameMol, commitMol, addBuiltDoc, openData,
       renderPanel, updateMeasure, savePrefs, editSet, editElement, copyText
     });
+    jobs = BM.jobsUI ? BM.jobsUI.create({ state, esc, toast, status, dialog, copyText, saveFile, openFiles, openData, replaceData, activate }) : null;
     syncToolbar();
     bindEvents();
     renderExamples();
@@ -3931,7 +3953,7 @@
       state, openText, openFile, openFiles, openDialog, loadLaunchFiles, openData, downloadDialog, openDownload, takeLayers, layerDonors, activate, selectVib, setFrame, setView, R: () => R, plot: () => plot, exportSimple, exportGaussian, exportOrca, exportCalc, plotCSV, displace, onAtomClick, editSet, undo,
       saveAs, saveFile, saveContext, plotTypes, plotGroups, renderPlot, goTo, setJob, convFor, version: VERSION,
       curFrame, cellOf, topoFor, bondsFor, ordersFor, topoFrame, selectAll, editDelete, newMolecule: () => ui.newMolecule(), setTool: id => ui.setTool(id), ui: () => ui, kit,
-      applyPreset, refreshReps, repCtx, selectBy, renderPanel, renderTabs
+      applyPreset, refreshReps, repCtx, selectBy, renderPanel, renderTabs, jobs: () => jobs
     };
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

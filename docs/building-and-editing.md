@@ -181,6 +181,9 @@ The dialog shows an **editable preview** of the whole input file and saves what 
 Gaussian or ORCA output, it can reuse the route or keyword line of the opened file. Your choices are remembered for
 next time.
 
+With a [job server](jobs.md) set up, Gaussian and ORCA inputs also have **Run on <server>…**. It sends the input as
+the preview shows it, with the job name and the cores as threads, and you can then follow the job from **Jobs**.
+
 > [!NOTE]
 > The inputs are a convenient starting point. Read them before running a job, especially the keyword spellings for
 > solvents and methods, which differ between programs and versions.
