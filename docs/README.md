@@ -19,7 +19,9 @@
 8. [File formats](file-formats.md): everything that can be opened and saved.
 9. [Large files and trajectories](large-files-and-trajectories.md): big outputs, MD topologies and trajectories,
    memory.
-10. [Troubleshooting](troubleshooting.md).
+10. [Jobs](jobs.md): calculations on your own servers (with the [jobs server](../extensions/jobs-server/README.md)):
+    sending jobs, following them live, their files.
+11. [Troubleshooting](troubleshooting.md).
 
 **About the project**
 

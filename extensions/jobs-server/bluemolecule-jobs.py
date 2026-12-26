@@ -1,0 +1,820 @@
+#!/usr/bin/env python3
+"""BlueMolecule Jobs server: runs calculations on this computer for BlueMolecule's Jobs window.
+
+BlueMolecule (https://github.com/fred4h/BlueMolecule) sends calculations here: ORCA and Gaussian inputs, Amber and
+GROMACS command lines, and any other programs set up in config.json. This service keeps them in a queue, runs them on
+this machine (GPU jobs take turns on the GPUs) and answers the Jobs window's questions: which jobs there are, how far
+they got, the files they wrote. Jobs belong to this machine, not to the laptop that sent them: they go on when the
+laptop sleeps, goes offline or is switched off, and the window catches up when it is back. Restarting this service
+does not stop running jobs either.
+
+    python3 bluemolecule-jobs.py            run the service (normally as a systemd user service: install.sh)
+    python3 bluemolecule-jobs.py --check    show the settings and which programs are ready, then stop
+
+Settings: ~/.config/bluemolecule-jobs/config.json (written by install.sh; README.md explains every key). Only the
+Python 3 standard library is used (3.8 or newer); Linux.
+
+Access: every request needs the token of ~/.config/bluemolecule-jobs/token. By default the service listens on this
+machine only (127.0.0.1); it is reached through Tailscale (`tailscale serve`, which adds HTTPS), an SSH tunnel, or
+HTTPS of its own or of a reverse proxy (README.md). Whoever holds the token can run the configured programs as you
+on this machine, like an SSH login: keep it private.
+"""
+import argparse
+import glob
+import hmac
+import json
+import os
+import re
+import secrets
+import shlex
+import shutil
+import signal
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+VERSION = '1.0'
+API = 1                      # the version of the HTTP interface (GET /api/info tells clients)
+CONFIG = os.path.expanduser('~/.config/bluemolecule-jobs/config.json')
+NAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._+-]{0,119}$')
+ID_RE = re.compile(r'^\d{8}-\d{6}-[0-9a-f]{4}$')
+FINISHED = ('done', 'failed', 'cancelled', 'interrupted')
+JSON_MAX = 16 << 20          # a request with an input file in it
+CHUNK_MAX = 64 << 20         # one piece of an upload or a download
+PROG_RE = re.compile(r'^[a-z][a-z0-9_-]{0,31}$')
+EXE_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$')
+# the built-in programs: one input file (ORCA, Gaussian), or command lines (Amber, GROMACS); config.json can add
+# programs of the second kind (an allowed list of executables: xtb, CP2K, NAMD, Psi4, your own scripts…)
+PROGRAMS = {
+    'orca': {'label': 'ORCA', 'kind': 'input', 'input': ('.inp',), 'exe': 'orca'},
+    'gaussian': {'label': 'Gaussian', 'kind': 'input', 'input': ('.gjf', '.com'), 'exe': 'g16'},
+    'amber': {'label': 'Amber', 'kind': 'commands', 'exes': ['pmemd.cuda', 'pmemd.cuda_SPFP', 'pmemd.cuda_DPFP', 'pmemd', 'pmemd.MPI', 'sander',
+                                         'sander.MPI', 'sander.quick.cuda', 'cpptraj', 'cpptraj.OMP', 'cpptraj.MPI',
+                                         'cpptraj.cuda', 'tleap', 'parmed', 'pdb4amber', 'ambpdb']},
+    'gromacs': {'label': 'GROMACS', 'kind': 'commands', 'exes': ['gmx', 'gmx_mpi']},
+}
+DEFAULTS = {
+    'name': '',              # shown in the Jobs window; '' is the host name
+    'listen': '127.0.0.1:8790',
+    'jobs_dir': '~/bluemolecule-jobs',
+    'token_file': '~/.config/bluemolecule-jobs/token',
+    'allowed_logins': [],    # Tailscale logins allowed (only behind `tailscale serve`, which tells who calls)
+    'cpu_slots': 0,          # 0: the number of CPUs of this machine
+    'gpus': 'auto',          # 'auto': the NVIDIA GPUs found (/dev/nvidia0, 1, …); or a number
+    'tls_cert': '',          # HTTPS of its own: certificate and key files (PEM); not needed behind tailscale serve
+    'tls_key': '',
+    'programs': {},
+}
+
+
+def log(*a):
+    print(time.strftime('%Y-%m-%d %H:%M:%S'), *a, file=sys.stderr, flush=True)
+
+
+def load_config(path):
+    conf = dict(DEFAULTS)
+    if os.path.exists(path):
+        with open(path) as f:
+            conf.update(json.load(f))
+    conf['jobs_dir'] = os.path.abspath(os.path.expanduser(conf['jobs_dir']))
+    conf['token_file'] = os.path.expanduser(conf['token_file'])
+    conf['cpu_slots'] = int(conf.get('cpu_slots') or os.cpu_count() or 1)
+    g = conf.get('gpus', 'auto')
+    conf['gpus'] = len(glob.glob('/dev/nvidia[0-9]*')) if g in ('auto', None, '') else max(0, int(g))
+    for k in ('tls_cert', 'tls_key'):
+        conf[k] = os.path.expanduser(conf[k]) if conf.get(k) else ''
+    conf['name'] = one_line(conf.get('name'))[:60] or os.uname().nodename
+    return conf
+
+
+def program_specs(conf):
+    """The programs this service knows: the built-in ones (their executables can be changed in config.json) and
+    the ones config.json adds, which run command lines of their own executables."""
+    specs = {}
+    for pid_, spec in PROGRAMS.items():
+        pc = conf['programs'].get(pid_) or {}
+        sp = dict(spec)
+        if spec['kind'] == 'input':
+            sp['exe'] = pc.get('exe') or spec['exe']
+        else:
+            sp['exes'] = [e for e in (pc.get('exes') or spec['exes']) if EXE_RE.match(e)]
+        specs[pid_] = sp
+    for pid_, pc in conf['programs'].items():
+        if pid_ in PROGRAMS:
+            continue
+        exes = [e for e in (pc.get('exes') or []) if isinstance(e, str) and EXE_RE.match(e)]
+        if not PROG_RE.match(pid_) or not exes:
+            log('config: program "%s" skipped (names: a-z, 0-9, _ and -; it needs "exes", the executables it may run)' % pid_)
+            continue
+        out = pc.get('output') or ''
+        specs[pid_] = {'label': one_line(pc.get('label'))[:40] or pid_, 'kind': 'commands', 'exes': exes,
+                       'output': out if NAME_RE.match(out) else '', 'custom': True}
+    return specs
+
+
+def read_token(path):
+    """The access token; made (and kept, readable by you only) the first time."""
+    if not os.path.exists(path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, 'w') as f:
+            f.write(secrets.token_urlsafe(32) + '\n')
+    with open(path) as f:
+        token = f.read().strip()
+    if len(token) < 24:
+        raise SystemExit('The token in %s is too short (24 characters or more).' % path)
+    return token
+
+
+def one_line(s):
+    return ' '.join(str(s or '').split())
+
+
+def safe_name(name, what='file name'):
+    if not isinstance(name, str) or not NAME_RE.match(name):
+        raise ApiError(400, 'The %s "%s" is not allowed: use letters, digits and . _ + - (no folders), up to 120 characters.' % (what, name))
+    return name
+
+
+class ApiError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def pid_alive(pid, cwd=None):
+    """True while the process runs (and, when cwd is given, still works in that folder: not a reused PID)."""
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, PermissionError, TypeError, ValueError):
+        return False
+    if cwd:
+        try:
+            return os.path.realpath(os.readlink('/proc/%d/cwd' % pid)) == os.path.realpath(cwd)
+        except OSError:
+            return True   # no /proc (macOS): the PID check alone
+    return True
+
+
+# ----------------------------------------------------------------------------------------------- progress
+def tail_bytes(path, n=65536, head=False):
+    try:
+        with open(path, 'rb') as f:
+            if not head:
+                f.seek(0, 2)
+                size = f.tell()
+                f.seek(max(0, size - n))
+            return f.read(n).decode('utf-8', 'replace')
+    except OSError:
+        return ''
+
+
+def last(pattern, text, cast=None):
+    m = None
+    for m in re.finditer(pattern, text):
+        pass
+    if not m:
+        return None
+    v = m.group(1)
+    try:
+        return cast(v) if cast else v
+    except ValueError:
+        return None
+
+
+_progress_cache = {}
+
+
+def progress_of(program, path):
+    """A short account of how far a job got, from the start and the end of its main output (read again only when
+    the file changed)."""
+    try:
+        st = os.stat(path) if path else None
+    except OSError:
+        st = None
+    if not st:
+        return {}
+    key = (program, path)
+    hit = _progress_cache.get(key)
+    if hit and hit[0] == (st.st_size, st.st_mtime):
+        return hit[1]
+    p = _progress(program, path)
+    _progress_cache[key] = ((st.st_size, st.st_mtime), p)
+    return p
+
+
+def _progress(program, path):
+    t, h = tail_bytes(path), tail_bytes(path, head=True)
+    p = {}
+    if program == 'orca':
+        p['energy'] = last(r'FINAL SINGLE POINT ENERGY\s+(-?\d+\.\d+)', t, float)
+        p['cycle'] = last(r'GEOMETRY OPTIMIZATION CYCLE\s+(\d+)', t, int)
+        p['normal'] = 'ORCA TERMINATED NORMALLY' in t
+    elif program == 'gaussian':
+        p['energy'] = last(r'SCF Done:\s+E\([^)]*\)\s+=\s+(-?\d+\.\d+)', t, float)
+        p['cycle'] = last(r'Step number\s+(\d+)\s+out of a maximum', t, int)
+        p['normal'] = 'Normal termination' in t[-4000:]
+    elif program == 'amber':
+        total = last(r'nstlim\s*=\s*(\d+)', h, int)
+        step = last(r'NSTEP\s*=\s*(\d+)', t, int)
+        p.update(step=step, steps=total, time_ps=last(r'TIME\(PS\)\s*=\s*(-?[\d.]+)', t, float),
+                 temp=last(r'TEMP\(K\)\s*=\s*(-?[\d.]+)', t, float), ns_day=last(r'ns/day\s*=\s*([\d.]+)', t, float))
+    elif program == 'gromacs':
+        total = last(r'\bnsteps\s*=\s*(\d+)', h, int)
+        step = last(r'\n\s+Step\s+Time\s*\n\s+(\d+)\s', t, int)
+        p.update(step=step, steps=total, ns_day=last(r'Performance:\s+([\d.]+)', t, float))
+    if p.get('steps') and p.get('step') is not None:
+        p['percent'] = round(100.0 * min(p['step'], p['steps']) / p['steps'], 1)
+    return {k: v for k, v in p.items() if v is not None}
+
+
+# ----------------------------------------------------------------------------------------------- jobs
+class Service:
+    def __init__(self, conf):
+        self.conf = conf
+        self.specs = program_specs(conf)
+        self.token = read_token(conf['token_file'])
+        self.lock = threading.RLock()
+        self.jobs = {}
+        self.ready = {}
+        self.ready_at = 0
+        os.makedirs(conf['jobs_dir'], exist_ok=True)
+        self.load()
+
+    # -- storage
+    def jdir(self, job):
+        return os.path.join(self.conf['jobs_dir'], job['id'])
+
+    def save(self, job):
+        p = os.path.join(self.jdir(job), 'job.json')
+        tmp = p + '.tmp'
+        with open(tmp, 'w') as f:
+            json.dump({k: v for k, v in job.items() if not k.startswith('_')}, f, indent=1)
+        os.replace(tmp, p)
+
+    def load(self):
+        for name in sorted(os.listdir(self.conf['jobs_dir'])):
+            p = os.path.join(self.conf['jobs_dir'], name, 'job.json')
+            if not ID_RE.match(name) or not os.path.exists(p):
+                continue
+            try:
+                with open(p) as f:
+                    job = json.load(f)
+            except (OSError, ValueError) as e:
+                log('skipped', p, e)
+                continue
+            self.jobs[job['id']] = job
+            if job['state'] == 'running':   # started before this service (re)started: watch it from outside
+                if pid_alive(job.get('pid'), self.jdir(job)):
+                    log('job', job['id'], 'still running (pid %s)' % job['pid'])
+                    threading.Thread(target=self.watch_pid, args=(job,), daemon=True).start()
+                else:   # it ended while the service was stopped: .exit has its status (none after a reboot)
+                    self.finish(job, self.exit_code(job))
+
+    # -- programs
+    def programs(self, force=False):
+        """Which programs can run, checked in a shell with each program's setup lines (cached for 10 minutes)."""
+        with self.lock:
+            if not force and time.time() - self.ready_at < 600:
+                return self.ready
+        out = {}
+        for pid_, spec in self.specs.items():
+            pc = self.conf['programs'].get(pid_)
+            base = {'label': spec['label'], 'kind': spec['kind']}
+            if spec['kind'] == 'input':
+                base['input'] = list(spec['input'])
+            if not pc:
+                out[pid_] = dict(base, ready=False, problem='not set up in config.json')
+                continue
+            exes = [spec['exe']] if spec['kind'] == 'input' else spec['exes']
+            probe = '\n'.join(pc.get('setup', [])) + '\nfor e in ' + ' '.join(shlex.quote(e) for e in exes) + \
+                    '; do p=$(command -v "$e") && echo "$e=$p"; done'
+            try:
+                r = subprocess.run(['/bin/bash', '-c', probe], capture_output=True, text=True, timeout=60)
+                found = dict(ln.split('=', 1) for ln in r.stdout.splitlines() if '=' in ln)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                found, r = {}, None
+                log('program check', pid_, e)
+            ok = bool(found)
+            out[pid_] = dict(base, ready=ok, found=found,
+                             problem='' if ok else 'not found after its setup lines (%s)' % ', '.join(exes[:3]))
+            if spec['kind'] == 'commands':
+                out[pid_]['executables'] = [e for e in exes if e in found]
+        with self.lock:
+            self.ready, self.ready_at = out, time.time()
+        return out
+
+    # -- requests
+    def summary(self, job, full=False):
+        s = {k: v for k, v in job.items() if not k.startswith('_') and k not in ('pid', 'commands_argv')}
+        out = self.output_path(job)
+        try:
+            s['output_size'] = os.path.getsize(out) if out else 0
+        except OSError:
+            s['output_size'] = 0
+        if job['state'] in ('running',) or full or job['state'] in FINISHED:
+            s['progress'] = progress_of(job['program'], out)
+        if full:
+            s['files'] = self.files(job)
+        return s
+
+    def files(self, job):
+        d, out = self.jdir(job), []
+        for name in sorted(os.listdir(d)):
+            p = os.path.join(d, name)
+            if os.path.isfile(p) and not name.startswith('.') and name != 'job.json':
+                st = os.stat(p)
+                out.append({'name': name, 'size': st.st_size, 'mtime': st.st_mtime})
+        return out
+
+    def output_path(self, job):
+        return os.path.join(self.jdir(job), job['output']) if job.get('output') else None
+
+    def create(self, req):
+        prog = req.get('program')
+        if prog not in self.specs:
+            raise ApiError(400, 'Unknown program "%s": this service runs %s.' % (prog, ', '.join(self.specs)))
+        if not self.programs().get(prog, {}).get('ready'):
+            raise ApiError(400, '%s is not ready on this machine: %s.' % (self.specs[prog]['label'], self.programs()[prog]['problem']))
+        name = one_line(req.get('name'))[:120] or 'job'
+        files = [safe_name(f) for f in (req.get('files') or [])]
+        threads = int(req.get('threads') or 1)
+        gpu = 1 if req.get('gpu') else 0
+        if not 1 <= threads <= 4096:
+            raise ApiError(400, 'Threads must be between 1 and 4096.')
+        if gpu and not self.conf['gpus']:
+            raise ApiError(400, 'This machine has no GPU set up (gpus = 0 in config.json).')
+        job = {'id': time.strftime('%Y%m%d-%H%M%S') + '-' + secrets.token_hex(2), 'name': name, 'program': prog,
+               'state': 'uploading', 'created': time.time(), 'threads': threads, 'gpu': gpu, 'expect': files,
+               'message': ''}
+        spec, inp = self.specs[prog], req.get('input')
+        if spec['kind'] == 'input':
+            if not isinstance(inp, dict) or not isinstance(inp.get('text'), str):
+                raise ApiError(400, '%s needs an input file.' % spec['label'])
+            iname = safe_name(inp.get('name') or ('job' + spec['input'][0]))
+            if not iname.lower().endswith(spec['input']):
+                iname = os.path.splitext(iname)[0] + spec['input'][0]
+            job['input'] = iname
+            job['output'] = os.path.splitext(iname)[0] + ('.out' if prog == 'orca' else '.log')
+            if job['output'] in files or iname in files:
+                raise ApiError(400, 'An extra file has the name of the input or the output.')
+        else:
+            job['commands'] = self.parse_commands(prog, req.get('commands'))
+            job['output'] = self.output_of(prog, job['commands'])
+        d = self.jdir(job)
+        os.makedirs(d)
+        if spec['kind'] == 'input':
+            with open(os.path.join(d, job['input']), 'w', newline='') as f:
+                f.write(inp['text'])
+        with self.lock:
+            self.jobs[job['id']] = job
+            if not files:
+                job['state'], job['queued'] = 'queued', time.time()
+            self.save(job)
+        log('job', job['id'], 'created', prog, repr(name))
+        self.kick()
+        return job
+
+    def parse_commands(self, prog, lines):
+        """Command lines of Amber or GROMACS: each starts with one of the program's executables (optionally after
+        `mpirun -np N`), run in the job's folder without a shell. Shell syntax, '..' and paths in the executable
+        are refused: one job cannot run other programs or reach into other jobs by mistake."""
+        if isinstance(lines, str):
+            lines = lines.splitlines()
+        cmds = []
+        label = self.specs[prog]['label']
+        allowed = self.programs().get(prog, {}).get('executables') or self.specs[prog]['exes']
+        for raw in lines or []:
+            raw = raw.strip()
+            if not raw or raw.startswith('#'):
+                continue
+            if re.search(r'[;&|`$<>\\]', raw):
+                raise ApiError(400, 'Command "%s": shell syntax (; & | ` $ < > \\) is not used here; write one command per line, without redirections.' % raw)
+            try:
+                argv = shlex.split(raw)
+            except ValueError as e:
+                raise ApiError(400, 'Command "%s": %s.' % (raw, e))
+            exe_at = 3 if len(argv) > 3 and argv[0] == 'mpirun' and argv[1] in ('-np', '-n') and argv[2].isdigit() else 0
+            if argv[0] == 'mpirun' and not exe_at:
+                raise ApiError(400, 'Command "%s": write mpirun as "mpirun -np N program …".' % raw)
+            exe = argv[exe_at] if exe_at < len(argv) else ''
+            if exe not in allowed:
+                raise ApiError(400, 'Command "%s": %s runs %s here, not "%s".' % (raw, label, ', '.join(allowed), exe))
+            if any('..' in a for a in argv):
+                raise ApiError(400, 'Command "%s": ".." is not allowed.' % raw)
+            cmds.append(argv)
+        if not cmds:
+            raise ApiError(400, '%s needs at least one command line.' % label)
+        if len(cmds) > 50:
+            raise ApiError(400, 'At most 50 command lines.')
+        return cmds
+
+    def output_of(self, prog, cmds):
+        """The file the Jobs window follows: Amber's -o (mdout), GROMACS's log (-g, or -deffnm's .log), the output
+        named in config.json for programs added there, else job.log (where the commands write)."""
+        if self.specs[prog].get('custom'):
+            return self.specs[prog]['output'] or 'job.log'
+        for argv in reversed(cmds):
+            exe = next((a for a in argv if a in self.specs[prog]['exes']), '')
+            if prog == 'amber' and exe.startswith(('pmemd', 'sander')) and '-o' in argv:
+                i = argv.index('-o')
+                if i + 1 < len(argv):
+                    return argv[i + 1]
+            if prog == 'gromacs' and 'mdrun' in argv:
+                for flag, suffix in (('-g', ''), ('-deffnm', '.log')):
+                    if flag in argv and argv.index(flag) + 1 < len(argv):
+                        return argv[argv.index(flag) + 1] + suffix
+                return 'md.log'
+        return 'job.log'
+
+    def upload(self, job, name, offset, stream, length):
+        if job['state'] != 'uploading':
+            raise ApiError(409, 'The files of this job were already sent.')
+        if name not in job['expect']:
+            raise ApiError(400, '"%s" is not one of the files announced for this job.' % name)
+        if length > CHUNK_MAX:
+            raise ApiError(413, 'Send files in pieces of at most %d MB.' % (CHUNK_MAX >> 20))
+        p = os.path.join(self.jdir(job), name)
+        size = os.path.getsize(p) if os.path.exists(p) else 0
+        if offset != (0 if offset == 0 else size):
+            raise ApiError(409, 'Piece at %d, but %d bytes of "%s" are here.' % (offset, size, name))
+        with open(p, 'wb' if offset == 0 else 'ab') as f:
+            left = length
+            while left > 0:
+                b = stream.read(min(left, 1 << 20))
+                if not b:
+                    raise ApiError(400, 'The upload stopped early.')
+                f.write(b)
+                left -= len(b)
+        return os.path.getsize(p)
+
+    def start(self, job):
+        with self.lock:
+            if job['state'] != 'uploading':
+                return job
+            missing = [f for f in job['expect'] if not os.path.exists(os.path.join(self.jdir(job), f))]
+            if missing:
+                raise ApiError(409, 'These files have not arrived: ' + ', '.join(missing) + '.')
+            job['state'], job['queued'] = 'queued', time.time()
+            self.save(job)
+        self.kick()
+        return job
+
+    def cancel(self, job):
+        with self.lock:
+            if job['state'] in ('uploading', 'queued'):
+                job['state'], job['finished'], job['message'] = 'cancelled', time.time(), 'Cancelled before it started.'
+                self.save(job)
+                return job
+            if job['state'] != 'running':
+                return job
+            job['_cancel'] = True
+            pid = job.get('pid')
+        try:
+            os.killpg(pid, signal.SIGTERM)
+        except OSError:
+            pass
+
+        def hard():
+            if pid_alive(pid):
+                try:
+                    os.killpg(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+        t = threading.Timer(30, hard)
+        t.daemon = True
+        t.start()
+        return job
+
+    def rerun(self, job):
+        with self.lock:
+            if job['state'] not in FINISHED:
+                raise ApiError(409, 'Only a finished job can run again.')
+            for k in ('started', 'finished', 'exit', 'pid', 'gpu_index'):
+                job.pop(k, None)
+            job['state'], job['queued'], job['message'] = 'queued', time.time(), ''
+            self.save(job)
+        self.kick()
+        return job
+
+    def delete(self, job):
+        with self.lock:
+            if job['state'] in ('queued', 'running'):
+                raise ApiError(409, 'Cancel the job before deleting it.')
+            self.jobs.pop(job['id'], None)
+        shutil.rmtree(self.jdir(job), ignore_errors=True)
+
+    # -- running
+    def script(self, job):
+        pc = self.conf['programs'].get(job['program'], {})
+        q = shlex.quote
+        L = ['#!/bin/bash', '# BlueMolecule job %s: %s' % (job['id'], one_line(job['name'])), 'cd "$(dirname "$0")" || exit 90']
+        for s in pc.get('setup', []):
+            L.append('%s >> job.log 2>&1' % s)
+        L.append('export OMP_NUM_THREADS=%d' % job['threads'])
+        gpu = str(job.get('gpu_index', '')) if job['gpu'] else "''"
+        L.append('export CUDA_VISIBLE_DEVICES=%s HIP_VISIBLE_DEVICES=%s' % (gpu, gpu))
+        stamp = 'echo "== $(date "+%Y-%m-%d %H:%M:%S") {}" >> job.log'
+        if job['program'] in ('orca', 'gaussian'):
+            exe = self.specs[job['program']]['exe']
+            if job['program'] == 'gaussian':
+                L.append('export GAUSS_SCRDIR="$PWD"')
+                L.append(stamp.format(q(exe) + ' < ' + job['input']))
+                L.append('%s < %s > %s 2>> job.log || exit $?' % (q(exe), q(job['input']), q(job['output'])))
+            else:  # ORCA is started with its full path (its parallel runs need it)
+                L.append('exe=$(command -v %s) || { echo "%s not found" >> job.log; exit 127; }' % (q(exe), exe))
+                L.append(stamp.format(exe + ' ' + job['input']))
+                L.append('"$exe" %s > %s 2>> job.log || exit $?' % (q(job['input']), q(job['output'])))
+        else:
+            n = len(job['commands'])
+            for k, argv in enumerate(job['commands']):
+                line = ' '.join(q(a) for a in argv)
+                L.append(stamp.format('step %d/%d: %s' % (k + 1, n, line.replace('"', "'"))))
+                L.append('%s >> job.log 2>&1 || exit $?' % line)
+        L.append('exit 0')
+        return '\n'.join(L) + '\n'
+
+    def launch(self, job):
+        d = self.jdir(job)
+        with open(os.path.join(d, 'run.sh'), 'w') as f:
+            f.write(self.script(job))
+        for stale in ('.exit',):
+            try:
+                os.remove(os.path.join(d, stale))
+            except OSError:
+                pass
+        # the exit status goes to a file as well, so that a restarted service still learns how a job ended
+        proc = subprocess.Popen(['/bin/bash', '-c', 'bash run.sh; echo $? > .exit'], cwd=d, start_new_session=True,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        job.update(state='running', started=time.time(), pid=proc.pid)
+        job.pop('_cancel', None)
+        self.save(job)
+        log('job', job['id'], 'started, pid', proc.pid)
+        threading.Thread(target=self.wait_child, args=(job, proc), daemon=True).start()
+
+    def wait_child(self, job, proc):
+        proc.wait()
+        self.finish(job, self.exit_code(job))
+
+    def watch_pid(self, job):
+        while pid_alive(job.get('pid'), self.jdir(job)):
+            time.sleep(5)
+        self.finish(job, self.exit_code(job))
+
+    def exit_code(self, job):
+        try:
+            with open(os.path.join(self.jdir(job), '.exit')) as f:
+                return int(f.read().strip())
+        except (OSError, ValueError):
+            return None
+
+    def finish(self, job, code):
+        with self.lock:
+            if job['state'] != 'running':
+                return
+            job['finished'], job['exit'] = time.time(), code
+            if job.get('_cancel'):
+                job['state'], job['message'] = 'cancelled', 'Cancelled while running.'
+            elif code is None:
+                job['state'], job['message'] = 'interrupted', 'It stopped without an exit status (the machine restarted?). Run it again.'
+            elif code == 0:
+                job['state'] = 'done'
+            else:
+                job['state'], job['message'] = 'failed', 'Exit status %d: see job.log and the output.' % code
+            job.pop('_cancel', None)
+            self.save(job)
+            log('job', job['id'], job['state'], code)
+        self.kick()
+
+    def kick(self):
+        threading.Thread(target=self.schedule, daemon=True).start()
+
+    def schedule(self):
+        """First in, first out, in two lanes: GPU jobs take turns on the GPUs (whatever the CPU jobs use: a GPU is
+        not left idle behind them); the other jobs start while the threads of all running jobs fit in cpu_slots (a
+        job that needs more than all of them still runs, alone)."""
+        with self.lock:
+            running = [j for j in self.jobs.values() if j['state'] == 'running']
+            threads = sum(j['threads'] for j in running)
+            gpus_used = {j.get('gpu_index') for j in running if j['gpu']}
+            queued = sorted((j for j in self.jobs.values() if j['state'] == 'queued'), key=lambda j: j.get('queued', 0))
+            for lane in (1, 0):
+                for job in (j for j in queued if j['gpu'] == lane):
+                    if lane:
+                        free = [i for i in range(self.conf['gpus']) if i not in gpus_used]
+                        if not free:
+                            break
+                    elif threads and threads + job['threads'] > self.conf['cpu_slots']:
+                        break
+                    if lane:
+                        job['gpu_index'] = free[0]
+                        gpus_used.add(free[0])
+                    threads += job['threads']
+                    try:
+                        self.launch(job)
+                    except OSError as e:
+                        job.update(state='failed', finished=time.time(), message='Could not start: %s' % e)
+                        self.save(job)
+
+    def info(self):
+        gpu = None
+        try:
+            r = subprocess.run(['nvidia-smi', '--query-gpu=name,utilization.gpu,memory.used,memory.total',
+                                '--format=csv,noheader,nounits'], capture_output=True, text=True, timeout=5)
+            gpu = [dict(zip(('name', 'util', 'mem_used', 'mem_total'), [x.strip() for x in ln.split(',')]))
+                   for ln in r.stdout.splitlines() if ln.strip()]
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        du = shutil.disk_usage(self.conf['jobs_dir'])
+        return {'service': 'bluemolecule-jobs', 'version': VERSION, 'api': API, 'name': self.conf['name'], 'host': os.uname().nodename,
+                'programs': self.programs(), 'cpu_slots': self.conf['cpu_slots'], 'gpus': self.conf['gpus'],
+                'gpu': gpu, 'jobs_dir': self.conf['jobs_dir'], 'disk_free': du.free, 'time': time.time()}
+
+
+# ----------------------------------------------------------------------------------------------- HTTP
+class Handler(BaseHTTPRequestHandler):
+    server_version = 'BlueMoleculeJobs/' + VERSION
+    protocol_version = 'HTTP/1.1'
+    svc = None
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def send(self, status, body=b'', ctype='application/json', extra=None):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        if self.close_connection:
+            self.send_header('Connection', 'close')
+        self.cors()
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != 'HEAD':
+            self.wfile.write(body)
+
+    def cors(self):
+        # the token travels in a header, never in a cookie: any page may ask, only the token holder gets answers
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Access-Control-Allow-Headers', 'Authorization, Content-Type')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
+        self.send_header('Access-Control-Expose-Headers', 'X-File-Size')
+        self.send_header('Access-Control-Max-Age', '600')
+        # browsers ask before a page reaches a private-network address (Chromium's Private Network Access)
+        self.send_header('Access-Control-Allow-Private-Network', 'true')
+
+    def do_OPTIONS(self):
+        self.send(204)
+
+    def authorized(self):
+        got = self.headers.get('Authorization', '')
+        ok = got.startswith('Bearer ') and hmac.compare_digest(got[7:].strip().encode(), self.svc.token.encode())
+        logins = self.svc.conf.get('allowed_logins') or []
+        if ok and logins and self.headers.get('Tailscale-User-Login', '') not in logins:
+            ok = False
+        return ok
+
+    def body_json(self):
+        n = int(self.headers.get('Content-Length') or 0)
+        if n > JSON_MAX:
+            raise ApiError(413, 'The request is too large (%d MB at most).' % (JSON_MAX >> 20))
+        try:
+            return json.loads(self.rfile.read(n) or b'{}')
+        except ValueError:
+            raise ApiError(400, 'The request is not JSON.')
+
+    def route(self):
+        u = urllib.parse.urlsplit(self.path)
+        q = urllib.parse.parse_qs(u.query)
+        parts = [urllib.parse.unquote(p) for p in u.path.strip('/').split('/')]
+        if parts[0] != 'api':
+            raise ApiError(404, 'Not found.')
+        if not self.authorized():
+            # the body of a refused upload is not read: the connection closes after this answer
+            raise ApiError(401, 'Wrong or missing token.')
+        svc, m, p = self.svc, self.command, parts[1:]
+        if p == ['info'] and m == 'GET':
+            return svc.info()
+        if p == ['jobs'] and m == 'GET':
+            with svc.lock:
+                jobs = sorted(svc.jobs.values(), key=lambda j: j['created'], reverse=True)
+                return {'jobs': [svc.summary(j) for j in jobs], 'time': time.time()}
+        if p == ['jobs'] and m == 'POST':
+            return svc.summary(svc.create(self.body_json()), True)
+        if len(p) >= 2 and p[0] == 'jobs':
+            job = svc.jobs.get(p[1])
+            if not job:
+                raise ApiError(404, 'There is no job %s (deleted?).' % p[1])
+            if len(p) == 2 and m == 'GET':
+                return svc.summary(job, True)
+            if len(p) == 2 and m == 'DELETE':
+                svc.delete(job)
+                return {'deleted': job['id']}
+            if len(p) == 3 and m == 'POST' and p[2] in ('start', 'cancel', 'rerun'):
+                self.body_json()
+                return svc.summary(getattr(svc, p[2])(job), True)
+            if len(p) == 4 and p[2] == 'files':
+                name = safe_name(p[3])
+                if m == 'PUT':
+                    size = svc.upload(job, name, int(q.get('offset', ['0'])[0]), self.rfile, int(self.headers.get('Content-Length') or 0))
+                    return {'name': name, 'size': size}
+                if m == 'GET':
+                    tail = int(q['tail'][0]) if 'tail' in q else None
+                    return self.file(job, name, int(q.get('offset', ['0'])[0]), int(q.get('max', [str(16 << 20)])[0]), tail)
+        raise ApiError(404, 'Not found.')
+
+    def file(self, job, name, offset, size, tail=None):
+        """A piece of a file of the job: from offset, at most size bytes; tail=N: its last N bytes. X-File-Size is the
+        whole size (so a client can follow a growing output from where it stopped)."""
+        path = os.path.join(self.svc.jdir(job), name)
+        if not os.path.isfile(path) or name == 'job.json':
+            raise ApiError(404, 'No file "%s" in this job (yet).' % name)
+        total = os.path.getsize(path)
+        if tail is not None:
+            offset, size = max(0, total - max(0, tail)), tail
+        offset, size = max(0, min(offset, total)), max(0, min(size, CHUNK_MAX))
+        with open(path, 'rb') as f:
+            f.seek(offset)
+            data = f.read(size)
+        self.send(200, data, 'application/octet-stream', {'X-File-Size': str(total)})
+        return None
+
+    def handle_any(self):
+        try:
+            out = self.route()
+            if out is not None:
+                self.send(200, out)
+        except ApiError as e:
+            self.failed(e.status, str(e))
+        except (ValueError, KeyError) as e:
+            self.failed(400, 'Bad request: %s' % e)
+        except Exception as e:   # noqa: BLE001 - an answer instead of a dropped connection
+            log('error', self.command, self.path, repr(e))
+            self.failed(500, 'The job service failed: %s' % e)
+
+    def failed(self, status, message):
+        # a request that failed may have left part of its body unread: this connection cannot serve another one
+        if self.command in ('PUT', 'POST'):
+            self.close_connection = True
+        self.send(status, {'error': message})
+
+    do_GET = do_POST = do_PUT = do_DELETE = handle_any
+
+
+def serve(conf):
+    svc = Service(conf)
+    host, port = conf['listen'].rsplit(':', 1)
+    Handler.svc = svc
+    httpd = ThreadingHTTPServer((host.strip('[]'), int(port)), Handler)
+    httpd.daemon_threads = True
+    if conf['tls_cert']:
+        # HTTPS of its own; each connection's handshake happens in its own thread (not in the accepting one)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(conf['tls_cert'], conf['tls_key'] or None)
+        httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=False)
+    log('BlueMolecule Jobs %s on %s%s, jobs in %s, %d CPU slots, %d GPU(s)' % (VERSION, 'https://' if conf['tls_cert'] else 'http://', conf['listen'],
+                                                                             conf['jobs_dir'], conf['cpu_slots'], conf['gpus']))
+    threading.Thread(target=svc.programs, kwargs={'force': True}, daemon=True).start()
+    svc.kick()
+    # shutdown() waits for serve_forever(), which runs in this (the signal's) thread: ask from another one
+    signal.signal(signal.SIGTERM, lambda *a: threading.Thread(target=httpd.shutdown, daemon=True).start())
+    try:
+        httpd.serve_forever()
+    finally:
+        httpd.server_close()
+        log('stopped (running jobs go on)')
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description='BlueMolecule Jobs server: runs calculations on this machine for BlueMolecule.')
+    ap.add_argument('--config', default=CONFIG, help='settings file (default %(default)s)')
+    ap.add_argument('--check', action='store_true', help='show the settings and the programs found, then stop')
+    a = ap.parse_args(argv)
+    conf = load_config(a.config)
+    if a.check:
+        svc = Service(conf)
+        print('settings  ', a.config if os.path.exists(a.config) else a.config + ' (missing: defaults)')
+        print('name      ', conf['name'], '| version', VERSION, '(interface %d)' % API)
+        print('listens on', ('https://' if conf['tls_cert'] else 'http://') + conf['listen'], '| jobs in', conf['jobs_dir'],
+              '| CPU slots', conf['cpu_slots'], '| GPUs', conf['gpus'])
+        for k in ('tls_cert', 'tls_key'):
+            if conf[k] and not os.path.isfile(conf[k]):
+                print('  %s: %s is missing' % (k, conf[k]))
+        for pid_, r in svc.programs(force=True).items():
+            what = 'ready: ' + ', '.join('%s' % v for v in r['found'].values()) if r['ready'] else 'NOT READY: ' + r['problem']
+            print('  %-9s %s' % (r['label'], what))
+        return 0
+    serve(conf)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

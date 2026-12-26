@@ -1524,6 +1524,7 @@ ijaqVH/i//4/AwjfmJccfToAAAAASUVORK5CYII=">
   <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2.2l1.4-2h5.8l1.4 2h2.2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.3" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
   <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v3.6h3.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M9.6 9.6a2.5 2.5 0 1 1 3.6 2.3c-.8.4-1.2.9-1.2 1.8M12 16.6v.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-jobs" viewBox="0 0 24 24"><rect x="4" y="4.5" width="16" height="6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="4" y="13.5" width="16" height="6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="7.7" cy="7.5" r="1.1" fill="currentColor"/><circle cx="7.7" cy="16.5" r="1.1" fill="currentColor"/><path d="M11.4 7.5h5.2M11.4 16.5h5.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
   <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 4.5a7.5 7.5 0 0 1 0 15z" fill="currentColor"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4 18 18M6 18l1.6-1.6M16.4 7.6 18 6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></symbol>
@@ -1570,6 +1571,7 @@ ijaqVH/i//4/AwjfmJccfToAAAAASUVORK5CYII=">
           <button data-act="export-vib" title="Animated XYZ of the selected vibration">Vibration animation</button>
         </div>
       </div>
+      <button class="tb" id="btn-jobs" title="Jobs: calculations on your own servers"><svg class="ic"><use href="#i-jobs"/></svg><span>Jobs</span><b id="jobs-badge" class="jobs-badge hidden"></b></button>
     </div>
     <div class="tb-group seg" id="style-seg" title="Display style (1–4)">
       <button data-style="ballstick" class="on">Ball &amp; stick</button>
@@ -1735,6 +1737,7 @@ ijaqVH/i//4/AwjfmJccfToAAAAASUVORK5CYII=">
 <script src="selectmenu.js"></script><!--BM:JS:selectmenu-->
 <script src="native-bridge.js"></script><!--BM:JS:native-bridge-->
 <script src="build-ui.js"></script><!--BM:JS:build-ui-->
+<script src="jobs.js"></script><!--BM:JS:jobs-->
 <script src="app.js"></script><!--BM:JS:app-->
 </body>
 </html>

@@ -3,6 +3,40 @@
 BlueMolecule is [vibe-coded](docs/vibe-coding.md). Each version below was written by an AI assistant from the
 author's requests and bug reports.
 
+## 2.7.0 (December 2026): Jobs on your own servers
+
+- **Jobs** (new, on the toolbar) sends calculations to a computer of yours, such as a workstation, a group server or a
+  GPU box, and lets you follow them from BlueMolecule. That computer runs the new **BlueMolecule Jobs server**
+  (`extensions/jobs-server`), a small Python service installed there once with `install.sh`. BlueMolecule reaches it
+  over Tailscale (`tailscale serve`, with HTTPS), an SSH tunnel, or HTTPS of its own or of a proxy. See
+  [Jobs](docs/jobs.md) and [the server's README](extensions/jobs-server/README.md).
+  - **Sending.** ORCA and Gaussian inputs go straight from **Export → Calculation input…** with **Run on
+    <server>…**. **New job…** takes an input file, or command lines for Amber (pmemd, pmemd.cuda, cpptraj, tleap…)
+    and GROMACS (gmx), with the files they read; large files are sent in pieces. Programs added on the server (xtb,
+    CP2K, NAMD…) are offered too.
+  - **Jobs keep running** when BlueMolecule closes, when the laptop sleeps, goes offline or is switched off, and when
+    the service restarts. Once the server can be reached again, the window catches up and a notice lists the jobs
+    that ended in the meantime.
+  - **The list** shows each job's state and progress, read on the server from its output:
+    - ORCA: cycle and energy;
+    - Gaussian: step and energy;
+    - Amber and GROMACS: percentage and ns/day.
+
+    The Jobs button counts the jobs queued or running.
+  - **Open** follows a running ORCA or Gaussian output: new optimisation steps appear as they are written, and the
+    final results (frequencies, thermochemistry) when the job ends.
+  - **Log** shows the end of the output or of `job.log` as it grows.
+  - **Files** opens any file of a job straight from the server (large trajectories in slices), or saves it.
+  - Jobs can be cancelled, run again and deleted. Several servers can be set up.
+- **The jobs server** (version 1.0):
+  - a queue in two lanes: GPU jobs take turns on the GPUs, other jobs share the CPU threads;
+  - each job in its own folder, with its script and log;
+  - a token for every request;
+  - only the programs in its settings run, as command lines without shell syntax;
+  - it runs as your user, and its installer never runs `sudo`;
+  - Python 3.8+ standard library only, on Linux, as a systemd user service (or from cron).
+- **`extensions/`** is a new folder for companion programs like the jobs server. Each has its own README and version.
+
 ## 2.6.6 (December 2026): a new update key
 
 - Updates are now signed with a new key (key ID 48E0FD7D8C1E163D). BlueMolecule 2.6.5 and earlier only know the old

@@ -152,7 +152,7 @@ table.list td.chg.shorter, table.list td.chg.longer { color: var(--muted); }
 .pending-note { font-family: var(--sans); color: var(--warn); }
 .controls { display: grid; grid-template-columns: 1fr; gap: 8px; margin: 10px 0; }
 .field { display: grid; grid-template-columns: 110px 1fr auto; align-items: center; gap: 8px; color: var(--muted); }
-.field input[type=number], .field input[type=text], .inline input { height: 28px; width: 100%; border-radius: 7px; border: 1px solid var(--line-2); background: var(--panel-2); padding: 0 8px; color: var(--text); font-family: var(--mono); font-size: 12px; }
+.field input[type=number], .field input[type=text], .field input[type=password], .inline input { height: 28px; width: 100%; border-radius: 7px; border: 1px solid var(--line-2); background: var(--panel-2); padding: 0 8px; color: var(--text); font-family: var(--mono); font-size: 12px; }
 .field output { font-family: var(--mono); font-size: 11.5px; color: var(--text); min-width: 46px; text-align: right; }
 input[type=range] { accent-color: var(--accent); width: 100%; }
 input[type=checkbox] { accent-color: var(--accent); }
@@ -363,7 +363,7 @@ label.chk { gap: 6px; color: var(--text); font-size: 12px; cursor: pointer; marg
 .smiles-start button { height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid #2b3c59; background: rgba(79, 140, 255, 0.16); color: #dbe6f8; }
 .smiles-start button:hover { border-color: var(--accent); }
 
-@media (max-width: 1759px) { #btn-fetch span { display: none; } #btn-fetch { padding: 0 7px; } }
+@media (max-width: 1759px) { #btn-fetch span, #btn-jobs span { display: none; } #btn-fetch, #btn-jobs { padding: 0 7px; } }
 @media (max-width: 1680px) { .sel span, #btn-new span { display: none; } #btn-new { padding: 0 7px; } .seg button { padding: 0 8px; } .tb-group { padding: 0 5px; } #toolbar { gap: 4px; } }
 @media (max-width: 1480px) { #btn-open span, #dd-export .tb > span { display: none; } #btn-open, #dd-export .tb { padding: 0 7px; } }
 @media (max-width: 1320px) { .brand span { display: none; } .seg button { padding: 0 7px; } .tg { padding: 0 6px; } .tb-group { padding: 0 4px; } }
@@ -490,3 +490,27 @@ table.list tr.nodisp td { opacity: 0.55; }
 #dlg .upd-notes { max-height: 260px; overflow: auto; white-space: pre-wrap; font-size: 12px; line-height: 1.45; padding: 8px 10px;
   border: 1px solid var(--line-2); border-radius: 6px; background: var(--panel-2); margin: 8px 0; }
 #dlg .upd-auto { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+
+/* Jobs: calculations on your own servers (jobs.js) */
+dialog.wide { width: min(980px, 96vw); }
+.dlg-foot .btn.lead { order: -1; margin-right: auto; }
+.jobs-badge { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 10px; line-height: 16px; text-align: center; font-weight: 650; }
+.pill.run { color: var(--accent); border-color: rgba(79, 140, 255, 0.45); }
+.jobs-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.jobs-head .note { margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jobs-head select { height: 28px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--panel-2); padding: 0 6px; color: var(--text); }
+.jobs-wrap { max-height: 56vh; overflow: auto; }
+table.jobs-table td { font-family: var(--sans); font-size: 12.5px; text-align: left; }
+table.jobs-table th { text-align: left; }
+table.jobs-table td.jname { max-width: 230px; overflow: hidden; text-overflow: ellipsis; font-weight: 550; }
+table.jobs-table td.jprog { max-width: 210px; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+table.jobs-table td.jacts { text-align: right; }
+table.jobs-table td.jacts .btn { margin-left: 4px; }
+table.jobs-table tr.dim td { opacity: 0.55; }
+.jobs-log textarea { min-height: 52vh; white-space: pre; font-size: 11.5px; }
+.jobs-new textarea { min-height: 170px; }
+.jobs-new textarea.jobs-cmds { min-height: 110px; }
+.jobs-filelist { display: flex; flex-wrap: wrap; gap: 6px; }
+.jobs-filelist:empty { display: none; }
+.jobs-file { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 9px; border: 1px solid var(--line-2); border-radius: 7px; font-family: var(--mono); font-size: 12px; }
+.jobs-file .note { margin: 0; }
