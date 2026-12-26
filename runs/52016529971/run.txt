@@ -1,0 +1,7 @@
+run 52016529971
+commit eb72ac8d00e9c9f07b7054635830f9a7901b7123
+branch claude/2.7-remote-jobs
+build result abandoned
+url https://github.com/fred4h/BlueMolecule/actions/runs/52016529971
+report-linux: exit=0 seconds=16 peak=1211MB
+report-windows: exit=0 seconds=19 peak=752MB
