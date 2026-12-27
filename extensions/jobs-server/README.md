@@ -23,6 +23,7 @@ on a cluster with Slurm, PBS or LSF, submit through the scheduler as usual.
 - [Settings](#settings)
 - [Programs](#programs)
 - [How jobs run](#how-jobs-run)
+- [Telegram messages](#telegram-messages)
 - [Security](#security)
 - [The HTTP interface](#the-http-interface)
 - [Updating and uninstalling](#updating-and-uninstalling)
@@ -151,6 +152,7 @@ only lock.
 | `gpus` | `"auto"` | GPUs that jobs take turns on. `"auto"` counts the NVIDIA GPUs (`/dev/nvidia0`, `1`, …). For other GPUs, give a number. |
 | `tls_cert`, `tls_key` | `""` | Certificate and key (PEM) for HTTPS of its own. Not needed behind `tailscale serve`, an SSH tunnel or a proxy. |
 | `programs` | found at install | What can run, and how ([Programs](#programs)). |
+| `telegram` | off | Messages about the jobs in a Telegram chat; `--telegram-setup` fills it in ([Telegram messages](#telegram-messages)). |
 
 ## Programs
 
@@ -238,6 +240,59 @@ with `"output": "job.out"`.
   - GROMACS: step of `nsteps` and ns/day.
 - **Old jobs** stay until you delete them in the Jobs window, or delete their folders.
 
+## Telegram messages
+
+The server can tell you about your jobs in Telegram, with a bot of your own, and answer a few commands from your chat.
+
+**Set up** (once, on the server):
+
+```bash
+python3 ~/.local/share/bluemolecule-jobs/bluemolecule-jobs.py --telegram-setup
+systemctl --user restart bluemolecule-jobs
+```
+
+1. In Telegram, open **@BotFather**, send `/newbot` and answer its two questions. It gives you a **token**.
+2. Paste the token when the setup asks; it is not shown while you type.
+3. Send any message to your new bot. The setup finds your chat, saves both, and sends a first message.
+
+The token is saved in `~/.config/bluemolecule-jobs/telegram-token`, readable by you only. The chat goes in
+`config.json`. Check it any time with `--telegram-test`, which sends a test message.
+
+**Levels**: what is sent, from `"level"` under `"telegram"` in `config.json`.
+
+| Level | Messages |
+|---|---|
+| `off` | None |
+| `quiet` | A job failed or was interrupted, with the last lines of `job.log` and of the output; the jobs' disk is almost full |
+| `normal` (default) | Also: a job started, finished (with its final energy or ns/day) or was cancelled |
+| `verbose` | Also: a job was queued, and its progress: at every 25 % of a job that knows its length (Amber, GROMACS), with the time left, or every hour for the others |
+| `debug` | Also: files still to arrive, progress every 10 minutes, the server starting |
+
+Each job can have its own level: **Telegram** in BlueMolecule's **New job…** form, or `"notify"` in the HTTP request.
+A long MD run can be `verbose`, for example, while everything else stays `normal`.
+
+**Commands**, answered only in your chat. Messages from anyone else, and commands sent before the service started,
+are ignored.
+
+| Command | Answer |
+|---|---|
+| `/jobs` | The latest jobs, their state and progress, each with its `/status_…` command |
+| `/status_ab12` or `/status ab12` | One job: state, progress, times, result, the last lines of its log while it runs or after it failed |
+| `/cancel_ab12` | Asks first; `/cancel_ab12_yes` within 2 minutes cancels the job |
+| `/help` | The commands |
+
+`ab12` is the end of the job's id, shown in `/jobs`. The commands in messages are links: tap them.
+
+Settings under `"telegram"`, besides `level`:
+- `"commands": false` stops the bot from reading the chat; it then only sends.
+- `"allow_cancel": false` keeps `/jobs` and `/status` but drops `/cancel`.
+- `progress_every` (25) sets the percentage between progress messages.
+- `heartbeat_minutes` (60) sets the interval for jobs without a known length.
+- `api_base` points to your own Bot API server, if you run one.
+
+The server needs to reach `api.telegram.org`. If Telegram can't be reached, messages are retried a few times, then
+dropped; jobs never wait for Telegram.
+
 ## Security
 
 - **The token works like an SSH key for this service.** Whoever has it can run the configured programs as you, with
@@ -245,6 +300,9 @@ with `"output": "job.out"`.
   determined attacker: a program can read any file you can read if it is given its path. Keep the token private.
   BlueMolecule stores it in its settings on your computer and sends it only to this server.
 - **New token:** delete the token file and restart the service. It creates a new one; paste it into BlueMolecule.
+- **The Telegram bot's token** lets anyone act as your bot: it is kept in its own file, readable by you only, and is
+  never logged or sent to BlueMolecule. Telegram commands are taken only from the chat saved at setup, and `/cancel`
+  asks for a confirmation. Revoke a token with @BotFather (`/revoke`) and run `--telegram-setup` again.
 - **Reach:** the service listens on 127.0.0.1 unless you change `listen`. Other computers reach it only through what
   you set up (Tailscale, a tunnel, a proxy).
 - **Run it as your normal user, never as root.** Jobs run with your permissions.
@@ -261,7 +319,7 @@ contents.
 |---|---|
 | `GET /api/info` | Server name, version, `api` (the interface version, 1), programs and whether each is ready, CPU slots, GPUs and their use, free disk space |
 | `GET /api/jobs` | All jobs, newest first, with state and progress |
-| `POST /api/jobs` | A new job: `{"program", "name", "threads", "gpu", "input": {"name", "text"}}` (ORCA, Gaussian) or `"commands": [lines]`, plus `"files": [names]` to send. With files, it waits until `start` |
+| `POST /api/jobs` | A new job: `{"program", "name", "threads", "gpu", "input": {"name", "text"}}` (ORCA, Gaussian) or `"commands": [lines]`, plus `"files": [names]` to send and `"notify"` (its Telegram level). With files, it waits until `start` |
 | `PUT /api/jobs/<id>/files/<name>?offset=N` | A piece of a file (raw body, at most 64 MB), appended at `offset`. Answers the size so far |
 | `POST /api/jobs/<id>/start` | Queues a job whose files have all arrived |
 | `GET /api/jobs/<id>` | One job, with its list of files |
@@ -300,5 +358,5 @@ The tests are in the BlueMolecule repository:
 - `tests/test_jobs_agent.py` runs this service with stand-in programs;
 - `tests/browser_jobs_test.js` drives the Jobs window against it.
 
-MIT License, like the rest of [BlueMolecule](../../README.md). Version 1.0 (interface 1), first released with
-BlueMolecule 2.7.0.
+MIT License, like the rest of [BlueMolecule](../../README.md). Version 1.1 (interface 1): Telegram messages, with
+BlueMolecule 2.8.0. Version 1.0 came with BlueMolecule 2.7.0.

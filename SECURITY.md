@@ -23,7 +23,9 @@
   - runs only the programs in its settings. Command lines are split into arguments and quoted before they run, so
     shell syntax in them is refused, never run. File names cannot name folders, and files are read and written only
     in the job's own folder;
-  - runs as your normal user; its installer never runs `sudo`.
+  - runs as your normal user; its installer never runs `sudo`;
+  - with Telegram set up, sends job messages to one chat of yours and takes commands only from that chat. The bot's
+    token stays in its own file (readable by you only), and `/cancel` asks for a confirmation.
 
   The token gives what an SSH login would: whoever has it can run the configured programs as you. Keep it private
   ([its security notes](extensions/jobs-server/README.md#security)).

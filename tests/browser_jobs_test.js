@@ -28,7 +28,7 @@ const sleep = ms => new Promise(res => setTimeout(res, ms));
 function startServer(dir) {
   const log = fs.openSync(path.join(dir, 'server.log'), 'a');
   return spawn('python3', [path.join(ROOT, 'tests', 'test_jobs_agent.py'), '--fixture', dir], {
-    env: Object.assign({}, process.env, { FAKE_ORCA_OUTPUT: ORCA_OUT, FAKE_DELAY: '1', FAKE_STEPS: '8' }),
+    env: Object.assign({}, process.env, { FAKE_ORCA_OUTPUT: ORCA_OUT, FAKE_DELAY: '1', FAKE_STEPS: '8', FAKE_TELEGRAM: '1' }),
     stdio: ['ignore', 'ignore', log]
   });
 }
@@ -113,6 +113,7 @@ async function serverFile(port, token, id, name) {
     await page.waitForFunction(() => /Connected to/.test(document.querySelector('[data-s="note"]').textContent));
     r = await page.$eval('[data-s="note"]', n => n.textContent);
     check(/test server/.test(r) && /ORCA ✓/.test(r) && /xtb \(semiempirical\) ✓/.test(r) && /1 GPU/.test(r), 'the test shows the server, its programs and GPU: ' + r);
+    check(/Telegram messages: start and end, with commands/.test(r), 'and that it sends Telegram messages: ' + r);
     await page.click('#dlg [data-dbtn="3"]');   // Save
     await view(page, 'list');
     r = await page.evaluate(() => JSON.parse(localStorage.getItem('bluemolecule.jobs')));
@@ -213,12 +214,18 @@ async function serverFile(port, token, id, name) {
     await page.fill('[data-n="name"]', 'md run');
     await page.fill('[data-n="commands"]', 'pmemd.cuda -O -i md.in -o md.out -p sys.prmtop -c sys.rst7');
     await page.setInputFiles('[data-n="files-input"]', [mdin, big, rst]);
+    r = await page.$$eval('[data-n="notify"] option', o => o.map(x => x.value + '=' + x.textContent));
+    check(r.join('|') === '=As set on the server: start and end|off=No messages|quiet=Failures only|normal=Start and end|verbose=With progress|debug=Everything',
+      'a server with Telegram offers a level for the job: ' + r.join(' | '));
+    await page.selectOption('[data-n="notify"]', 'verbose');
     r = await page.evaluate(() => ({ gpu: document.querySelector('[data-n="gpu"]').checked, sum: document.querySelector('[data-n="sum"]').textContent, inputHidden: document.querySelector('[data-n-row="input"]').classList.contains('hidden') }));
     check(r.gpu && /^3 files, 20(\.0)? MB$/.test(r.sum) && r.inputHidden, 'Amber: commands, three files, the GPU ticked for pmemd.cuda: ' + JSON.stringify(r));
     await page.click('#dlg [data-dbtn="1"]');
     await view(page, 'list');
     row = await waitRow(page, 'md run', x => x.state === 'done', 40000);
     check(row && /100 %/.test(row.progress) && /85\.12 ns\/day/.test(row.progress), 'the Amber job ran with its progress: ' + JSON.stringify(row));
+    const jr = await fetch(`http://127.0.0.1:${port}/api/jobs/${row.id}`, { headers: { Authorization: 'Bearer ' + token } }).then(x => x.json());
+    check(jr.notify === 'verbose', 'the job keeps its Telegram level: ' + jr.notify);
     const up = await serverFile(port, token, row.id, 'sys.prmtop');
     check(up.equals(fs.readFileSync(big)), 'the 20 MB file arrived whole (sent in pieces): ' + up.length);
     const mdout = (await serverFile(port, token, row.id, 'md.out')).toString();

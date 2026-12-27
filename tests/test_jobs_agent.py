@@ -16,7 +16,9 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import urllib.error
 import urllib.request
 
@@ -60,10 +62,11 @@ for s in 1 2; do echo " SCF Done:  E(RB3LYP) =  -76.40${s}000000     A.U. after 
 echo " Normal termination of Gaussian 16 at Sat Dec 26 12:00:00 2026."
 ''',
     'pmemd.cuda': r'''#!/bin/bash
-out=mdout; while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift;; -p|-c|-i) [ -f "$2" ] || { echo "missing $2" >&2; exit 3; }; shift;; esac; shift; done
+out=mdout; inp=; while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift;; -i) inp="$2"; [ -f "$2" ] || { echo "missing $2" >&2; exit 3; }; shift;; -p|-c) [ -f "$2" ] || { echo "missing $2" >&2; exit 3; }; shift;; esac; shift; done
 echo "   nstlim  =    1000, dt = 0.002" > "$out"
 echo "CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES" >> "$out"
 steps=${FAKE_STEPS:-4}
+if [ -n "$inp" ] && grep -q '^fake_steps=' "$inp"; then steps=$(sed -n 's/^fake_steps=//p' "$inp"); fi
 for i in $(seq 1 "$steps"); do
   n=$(( i * 1000 / steps ))
   echo " NSTEP = $n   TIME(PS) = $(( n * 2 / 1000 )).000  TEMP(K) =   300.10  PRESS =     0.0" >> "$out"
@@ -185,6 +188,7 @@ def main():
         run(a, tmp, env)
         a.stop()
         run_tls(tmp, env)
+        run_telegram(tmp, env)
     finally:
         a.stop()
         subprocess.run(['pkill', '-f', os.path.join(tmp, 'jobs')], capture_output=True)
@@ -400,6 +404,214 @@ def run_tls(tmp, env):
         t.stop()
 
 
+# ----------------------------------------------------------------------------------------------- Telegram
+TG_TOKEN = '123456789:AAFakeTokenForTheTestsOnly_abcdefghij'
+TG_CHAT = 4242
+
+
+class FakeTelegram:
+    """A stand-in for the Telegram Bot API: records sendMessage, hands out queued updates to getUpdates."""
+    def __init__(self):
+        self.sent, self.updates, self.cv, self.next_id, self.bad_token = [], [], threading.Condition(), 1, 0
+        fake = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)) or b'{}')
+                parts = self.path.strip('/').split('/')
+                if len(parts) != 2 or parts[0] != 'bot' + TG_TOKEN:
+                    fake.bad_token += 1
+                    return self.answer(401, {'ok': False, 'description': 'Unauthorized'})
+                method = parts[1]
+                if method == 'getMe':
+                    return self.answer(200, {'ok': True, 'result': {'id': 1, 'is_bot': True, 'username': 'TestJobsBot'}})
+                if method in ('setMyCommands',):
+                    return self.answer(200, {'ok': True, 'result': True})
+                if method == 'sendMessage':
+                    with fake.cv:
+                        fake.sent.append((str(body.get('chat_id')), body.get('text', '')))
+                        fake.cv.notify_all()
+                    return self.answer(200, {'ok': True, 'result': {'message_id': len(fake.sent)}})
+                if method == 'getUpdates':
+                    off = body.get('offset') or 0
+                    until = time.time() + min(float(body.get('timeout') or 0), 0.5)
+                    with fake.cv:
+                        while True:
+                            ups = [u for u in fake.updates if u['update_id'] >= off]
+                            if ups or time.time() >= until:
+                                break
+                            fake.cv.wait(0.1)
+                        fake.updates = [u for u in fake.updates if u['update_id'] >= off]
+                    return self.answer(200, {'ok': True, 'result': ups})
+                return self.answer(404, {'ok': False, 'description': 'no such method'})
+
+            def answer(self, status, obj):
+                b = json.dumps(obj).encode()
+                try:
+                    self.send_response(status)
+                    self.send_header('Content-Type', 'application/json')
+                    self.send_header('Content-Length', str(len(b)))
+                    self.end_headers()
+                    self.wfile.write(b)
+                except OSError:   # the service stopped while it waited for updates
+                    pass
+
+        self.httpd = ThreadingHTTPServer(('127.0.0.1', 0), H)
+        self.httpd.daemon_threads = True
+        self.url = 'http://127.0.0.1:%d' % self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def say(self, text, chat=TG_CHAT, age=0):
+        with self.cv:
+            self.updates.append({'update_id': self.next_id, 'message': {'message_id': self.next_id, 'date': int(time.time() - age),
+                                 'chat': {'id': chat, 'type': 'private', 'first_name': 'Tester'}, 'text': text}})
+            self.next_id += 1
+            self.cv.notify_all()
+
+    def texts(self):
+        with self.cv:
+            return [t for c, t in self.sent]
+
+    def wait_for(self, pred, timeout=20, count=1):
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            hits = [t for t in self.texts() if pred(t)]
+            if len(hits) >= count:
+                return hits
+            time.sleep(0.1)
+        return []
+
+    def close(self):
+        self.httpd.shutdown()
+
+
+def run_telegram(tmp, env):
+    """Messages at each level, a job's own level, progress, commands from the chat (and from nobody else), the setup
+    helper and the test message. The bot token never leaves its file but for requests to the Bot API."""
+    tg = FakeTelegram()
+    d = os.path.join(tmp, 'tg')
+    os.makedirs(d)
+    os.symlink(os.path.join(tmp, 'bin'), os.path.join(d, 'bin'))
+    tok = os.path.join(d, 'telegram-token')
+    with open(tok, 'w') as f:
+        f.write(TG_TOKEN + '\n')
+    a = Agent(d, dict(env, FAKE_DELAY='0.3', FAKE_STEPS='8'), {'telegram': {
+        'token_file': tok, 'chat_id': str(TG_CHAT), 'level': 'normal', 'commands': True, 'api_base': tg.url,
+        'check_every': 0.2, 'progress_every': 25, 'heartbeat_minutes': 60}})
+    a.start()
+    try:
+        st, info, _ = a.call('GET', '/info')
+        check(info.get('telegram') == {'enabled': True, 'level': 'normal', 'commands': True, 'cancel': True},
+              'the server says Telegram is on, at level normal, with commands: %s' % info.get('telegram'))
+        check(TG_TOKEN not in json.dumps(info) and TG_TOKEN.split(':')[1] not in json.dumps(info), 'the bot token is not in /api/info')
+
+        # ---- level normal: start and end
+        st, j, _ = a.call('POST', '/jobs', {'program': 'orca', 'name': 'tg <opt> & co', 'input': {'name': 'w.inp', 'text': '! Opt\n'}})
+        a.wait_state(j['id'], ('done', 'failed'))
+        got = tg.wait_for(lambda t: '✅' in t and 'tg &lt;opt&gt; &amp; co' in t)
+        check(got and 'finished on test server' in got[0] and 'E = -76.330000 Eh' in got[0] and 'normal termination' in got[0],
+              'normal: the end, with the energy (names escaped for Telegram): %s' % got)
+        check(tg.wait_for(lambda t: '▶️' in t and 'tg &lt;opt&gt;' in t and 'started on test server' in t and '/status_' in t),
+              'normal: the start, with a /status command')
+        check(not [t for t in tg.texts() if '🕒' in t and 'tg &lt;opt' in t], 'normal: no "queued" message')
+
+        # ---- a job's own level: quiet sends failures only (with the end of the log); off sends nothing
+        n0 = len(tg.texts())
+        st, q1, _ = a.call('POST', '/jobs', {'program': 'gromacs', 'name': 'quiet ok', 'notify': 'quiet', 'commands': ['gmx grompp -o md.tpr']})
+        st, q2, _ = a.call('POST', '/jobs', {'program': 'gromacs', 'name': 'quiet fail', 'notify': 'quiet', 'commands': ['gmx mdrun -deffnm nothere']})
+        st, q3, _ = a.call('POST', '/jobs', {'program': 'gromacs', 'name': 'silent fail', 'notify': 'off', 'commands': ['gmx mdrun -deffnm nothere']})
+        for x in (q1, q2, q3):
+            a.wait_state(x['id'], ('done', 'failed'))
+        got = tg.wait_for(lambda t: '❌' in t and 'quiet fail' in t)
+        check(got and 'failed on test server' in got[0] and 'Exit status 4' in got[0] and '<pre>' in got[0] and 'no nothere.tpr' in got[0],
+              'quiet: a failure, with the end of job.log: %s' % got)
+        time.sleep(1)
+        new = tg.texts()[n0:]
+        check(not [t for t in new if 'quiet ok' in t] and not [t for t in new if 'silent fail' in t],
+              'quiet sends nothing for a success; off sends nothing at all: %s' % [t[:40] for t in new])
+        st, b, _ = a.call('POST', '/jobs', {'program': 'gromacs', 'notify': 'loud', 'commands': ['gmx grompp -o md.tpr']})
+        check(st == 400 and 'notify' in b.get('error', ''), 'an unknown level is refused: %s' % b)
+
+        # ---- verbose: queued and progress milestones
+        st, v, _ = a.call('POST', '/jobs', {'program': 'amber', 'name': 'verbose md', 'notify': 'verbose', 'gpu': True, 'files': ['md.in'],
+                                           'commands': 'pmemd.cuda -O -i md.in -o md.out'})
+        a.call('PUT', '/jobs/%s/files/md.in?offset=0' % v['id'], raw=b'fake_steps=8\n')
+        a.call('POST', '/jobs/%s/start' % v['id'], {})
+        a.wait_state(v['id'], ('done', 'failed'))
+        time.sleep(0.6)
+        vt = [t for t in tg.texts() if 'verbose md' in t]
+        prog = [t for t in vt if '⏳' in t]
+        check(any('🕒' in t for t in vt) and any('▶️' in t for t in vt) and any('✅' in t and '85.12 ns/day' in t for t in vt),
+              'verbose: queued, started and finished (with ns/day): %s' % [t[:30] for t in vt])
+        check(2 <= len(prog) <= 3 and all('%' in t for t in prog) and any('left' in t for t in prog),
+              'verbose: progress at the 25 %% milestones, with the time left: %s' % prog)
+
+        # ---- commands from the chat
+        sid = j['id'].rsplit('-', 1)[1]
+        n0 = len(tg.texts())
+        tg.say('/jobs')
+        got = tg.wait_for(lambda t: t.startswith('Jobs on <b>test server</b>'))
+        check(got and '/status_' + sid in got[0] and 'verbose md' in got[0], '/jobs lists the jobs with their /status commands: %s' % (got[:1],))
+        tg.say('/status_' + sid)
+        got = tg.wait_for(lambda t: 'state: done' in t and 'tg &lt;opt&gt;' in t)
+        check(got and 'ran for' in got[0] and j['id'] in got[0], '/status_<id> describes the job: %s' % got)
+        tg.say('/status ' + sid)
+        check(tg.wait_for(lambda t: 'state: done' in t and 'tg &lt;opt&gt;' in t, count=2), '/status <id> works too')
+        n1 = len(tg.texts())
+        tg.say('/jobs', chat=999)
+        tg.say('/jobs', age=3600)
+        time.sleep(1.5)
+        check(len(tg.texts()) == n1, 'commands from another chat, or older than the service, are ignored')
+        st, slow, _ = a.call('POST', '/jobs', {'program': 'amber', 'name': 'to cancel', 'files': ['md.in'], 'commands': 'pmemd.cuda -O -i md.in -o md.out'})
+        a.call('PUT', '/jobs/%s/files/md.in?offset=0' % slow['id'], raw=b'fake_steps=200\n')
+        a.call('POST', '/jobs/%s/start' % slow['id'], {})
+        a.wait_state(slow['id'], ('running',))
+        ss = slow['id'].rsplit('-', 1)[1]
+        tg.say('/cancel_%s_yes' % ss)
+        check(tg.wait_for(lambda t: t.startswith('Ask first with /cancel_' + ss)), 'a confirmation without the question is refused')
+        tg.say('/cancel_' + ss)
+        check(tg.wait_for(lambda t: t.startswith('Cancel “to cancel”') and '/cancel_%s_yes' % ss in t), '/cancel_<id> asks first')
+        check(a.call('GET', '/jobs/' + slow['id'])[1]['state'] == 'running', 'asking does not cancel')
+        tg.say('/cancel_%s_yes' % ss)
+        check(tg.wait_for(lambda t: t.startswith('Cancelling “to cancel”')), 'the confirmation cancels')
+        x = a.wait_state(slow['id'], ('cancelled', 'done', 'failed'))
+        check(x['state'] == 'cancelled' and tg.wait_for(lambda t: '⏹' in t and 'to cancel' in t), 'the job is cancelled, and the chat is told')
+        tg.say('/nonsense')
+        check(tg.wait_for(lambda t: t.startswith('Unknown command')), 'an unknown command gets a hint')
+        tg.say('/help')
+        check(tg.wait_for(lambda t: '/cancel_<i>id</i>' in t and 'level' in t), '/help lists the commands')
+        check(tg.bad_token == 0, 'every Bot API request used the token')
+    finally:
+        a.stop()
+    with open(os.path.join(d, 'agent.log')) as f:
+        logtext = f.read()
+    check(TG_TOKEN.split(':')[1] not in logtext, 'the bot token is not in the service log')
+
+    # ---- the command-line helpers: a test message, and the setup (token asked, chat found, saved)
+    r = subprocess.run([sys.executable, AGENT, '--config', a.conf, '--telegram-test'], capture_output=True, text=True, timeout=60)
+    check(r.returncode == 0 and tg.wait_for(lambda t: 'Test message from BlueMolecule Jobs on test server' in t), '--telegram-test: %s %s' % (r.returncode, r.stderr[-200:]))
+    conf2 = os.path.join(d, 'setup.json')
+    tok2 = os.path.join(d, 'tok2')
+    with open(conf2, 'w') as f:
+        json.dump({'name': 'setup box', 'token_file': os.path.join(d, 'token'), 'jobs_dir': os.path.join(d, 'jobs2'),
+                   'telegram': {'token_file': tok2, 'api_base': tg.url, 'level': 'verbose'}}, f)
+    tg.say('hello bot', chat=777)
+    r = subprocess.run([sys.executable, AGENT, '--config', conf2, '--telegram-setup'], input=TG_TOKEN + '\n', capture_output=True, text=True, timeout=60)
+    with open(conf2) as f:
+        saved = json.load(f)
+    mode = oct(os.stat(tok2).st_mode & 0o777) if os.path.exists(tok2) else None
+    check(r.returncode == 0 and saved['telegram'].get('chat_id') == '777' and saved['telegram'].get('level') == 'verbose' and mode == '0o600'
+          and open(tok2).read().strip() == TG_TOKEN and saved['name'] == 'setup box',
+          '--telegram-setup saves the chat and the token (0600), keeping the other settings: %s %s %s' % (r.returncode, saved.get('telegram'), mode))
+    check(TG_TOKEN not in r.stdout and tg.wait_for(lambda t: 'setup box will send its messages here' in t), 'it sends a first message, and never prints the token')
+    r = subprocess.run([sys.executable, AGENT, '--config', conf2, '--telegram-setup'], input='not-a-token\n', capture_output=True, text=True, timeout=30)
+    check(r.returncode != 0 and 'does not look like a bot token' in (r.stderr + r.stdout), 'a mistyped token is refused')
+    tg.close()
+
+
 def http_errors():
     import http.client
     return http.client.HTTPException
@@ -417,7 +629,13 @@ def fixture(dirpath):
         os.chmod(p, 0o755)
     pf = os.path.join(dirpath, 'port')
     port = int(open(pf).read()) if os.path.exists(pf) else free_port()   # the same port when started again
-    a = Agent(dirpath, os.environ, {'listen': '127.0.0.1:%d' % port})
+    extra = {'listen': '127.0.0.1:%d' % port}
+    if os.environ.get('FAKE_TELEGRAM'):   # Telegram "on" (towards a closed port): the Jobs window offers a level per job
+        tok = os.path.join(dirpath, 'telegram-token')
+        with open(tok, 'w') as f:
+            f.write(TG_TOKEN + '\n')
+        extra['telegram'] = {'token_file': tok, 'chat_id': str(TG_CHAT), 'level': 'normal', 'api_base': 'http://127.0.0.1:9'}
+    a = Agent(dirpath, os.environ, extra)
     with open(pf, 'w') as f:
         f.write(str(port))
     os.execv(sys.executable, [sys.executable, AGENT, '--config', a.conf])

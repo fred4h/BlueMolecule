@@ -110,6 +110,11 @@ The buttons of a job:
 - **Again** runs a finished job again, with the same files.
 - **Delete** removes a finished job and its folder from the server. It asks for a second click.
 
+With [Telegram set up on the server](../extensions/jobs-server/README.md#telegram-messages), your phone gets
+messages about the jobs as well, even with BlueMolecule closed. **Telegram** in the new-job form chooses how many for
+that job: failures only, start and end, with progress (every 25 % of an MD run, with the time left), or everything.
+From your chat, `/jobs`, `/status_…` and `/cancel_…` work too.
+
 The **Jobs** button counts the jobs that are queued or running. BlueMolecule checks your servers every minute, and when
 it starts, wakes up or comes back online. When jobs you sent (or saw running) have ended, a notice says so, for example
 “Job ‘water opt’ finished on gpu-box while you were away.”

@@ -25,6 +25,8 @@
   const TIMING = { list: 4000, log: 3000, live: 10000, poll: 60000 };
   const PILL = { done: 'ok', running: 'run', queued: 'warn', uploading: 'warn', failed: 'bad', interrupted: 'bad', cancelled: '' };
   const STATE_TEXT = { uploading: 'sending', queued: 'queued', running: 'running', done: 'done', failed: 'failed', cancelled: 'cancelled', interrupted: 'interrupted' };
+  /** Telegram detail levels of the jobs server (a job can have its own). */
+  const NOTIFY = { off: 'No messages', quiet: 'Failures only', normal: 'Start and end', verbose: 'With progress', debug: 'Everything' };
   const EXAMPLES = {
     amber: 'pmemd.cuda -O -i md.in -p system.prmtop -c eq.rst7 -o md.out -r md.rst7 -x md.nc',
     gromacs: 'gmx grompp -f md.mdp -c eq.gro -t eq.cpt -p topol.top -o md.tpr\ngmx mdrun -deffnm md'
@@ -307,6 +309,7 @@
           const gpu = info.gpus ? `${info.gpus} GPU${info.gpus > 1 ? 's' : ''}` : 'no GPU';
           let html = `Connected to <b>${esc(info.name || info.host)}</b> (BlueMolecule Jobs ${esc(info.version)}): ${progs}; ${info.cpu_slots} CPU slots, ${gpu}, ${esc(fmtBytes(info.disk_free))} free.`;
           if ((info.api || 0) > API) html += ' <span class="warn">This server is newer than this app: update BlueMolecule.</span>';
+          if (info.telegram && info.telegram.enabled) html += ` Telegram messages: ${esc((NOTIFY[info.telegram.level] || info.telegram.level).toLowerCase())}${info.telegram.commands ? ', with commands' : ''}.`;
           if (/^http:/i.test(v.url) && !loopback(v.url)) html += ' <span class="warn">Plain http: use it only inside Tailscale, a VPN or an SSH tunnel.</span>';
           note(form, html);
           return info;
@@ -610,6 +613,8 @@
         <div data-n="files" class="jobs-filelist"></div>
         <div class="two"><label class="field"><span>Threads</span><input type="number" data-n="threads" min="1" max="4096" step="1" value="${Math.max(1, pre.threads || 1)}"></label>
           <label class="field"><span>GPU</span><span class="inline"><input type="checkbox" data-n="gpu" ${info.gpus ? '' : 'disabled'}> ${info.gpus ? 'one GPU of the server (GPU jobs take turns)' : 'this server has no GPU set up'}</span></label></div>
+        ${info.telegram && info.telegram.enabled ? `<label class="field"><span>Telegram</span><select data-n="notify" title="Messages about this job in the server's Telegram chat">
+          <option value="">As set on the server: ${esc((NOTIFY[info.telegram.level] || info.telegram.level).toLowerCase())}</option>${Object.keys(NOTIFY).map(k => `<option value="${k}">${NOTIFY[k]}</option>`).join('')}</select></label>` : ''}
         <p class="note" data-n="note">Jobs run on ${esc(srv.name)} in the order they arrive, as CPU threads and GPUs free up; they go on while this app is closed.</p>
         <input type="file" data-n="file-input" class="hidden"><input type="file" data-n="files-input" multiple class="hidden">
       </div>`;
@@ -666,6 +671,8 @@
           if (bad) return note(form, `“${bad}”: shell syntax (; & | \` $ < > \\) is not used here; write one command per line, without redirections.`, true);
           req.commands = lines;
         }
+        const nt = N(form, 'notify');
+        if (nt && nt.value) req.notify = nt.value;
         const badFile = files.find(f => !NAME_RE.test(f.name));
         if (badFile) return note(form, `Rename “${badFile.name}” first: file names can have letters, digits and . _ + - only.`, true);
         sending = true;
