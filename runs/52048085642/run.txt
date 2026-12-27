@@ -1,0 +1,8 @@
+run 52048085642
+commit a3dca88351f4215884c925bceaf3c4ffb64cc58e
+branch claude/trial-host-save
+build result success
+url https://github.com/fred4h/BlueMolecule/actions/runs/52048085642
+report-linux: exit=0 seconds=14 peak=1189MB
+report-macos: exit=0 seconds=17 peak=922MB
+report-windows: exit=0 seconds=26 peak=686MB
