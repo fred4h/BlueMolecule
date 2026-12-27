@@ -168,7 +168,8 @@ a row to measure that distance: the measurement follows the animation.
 ## Spectra
 
 The spectrum controls are in the plot panel. Every spectrum can be saved as CSV (the simulated curve and the
-sticks), PNG or SVG.
+sticks), PNG or SVG. **→ BlueMolPlot**, above every plot, sends its data and graph to
+[BlueMolPlot](blue-link.md) for further work: fitting, overlays, publication figures.
 
 **IR**
 - Line shape: Lorentzian or Gaussian, with a **FWHM** in cm⁻¹.

@@ -46,6 +46,7 @@
   - Hydrogen and bond-order handling, a clean-up force field, point-group detection and symmetrization, and a coordinate editor.
   - A conformer search (rotatable bonds turned, relaxed with the clean-up force field, kept when distinct), and crystal tools: supercells, surface slabs from Miller indices, cell edits and boxes around molecules.
 - **Jobs on your own servers.** Send ORCA and Gaussian inputs (straight from the calculation dialog), Amber and GROMACS command lines with their files, or any program you add, to a computer of yours: a workstation, a group server, a GPU box. They are reached over Tailscale, an SSH tunnel or HTTPS, and run with the small [jobs server](extensions/jobs-server/README.md) installed there. The window shows each job's progress and its log, follows an output live as new steps are written, and opens or saves any file of a job. Jobs keep running while your laptop is off; when it is back, BlueMolecule tells you which ended. [Jobs →](docs/jobs.md)
+- **Works with BlueMolPlot and BlueMolDraft.** Any plot goes to [BlueMolPlot](https://github.com/fred4h/BlueMolPlot) with **→ BlueMolPlot**, as a worksheet with its graph. A structure goes to [BlueMolDraft](https://github.com/fred4h/BlueMolDraft) as a 2D drawing, and drawings come back in 3D. [The Blue link →](docs/blue-link.md)
 - **Downloads from PubChem and the PDB.** A molecule from PubChem by name or CID (its 3D conformer), or an entry or its biological assembly from the Protein Data Bank by ID. Off until you allow it.
 - **Exports.** Writes 24 structure, crystal and MD formats and calculation inputs for 10 programs. Other formats go through Open Babel when it is installed. Images are saved as PNG, JPEG, WebP, TIFF or PDF at a print size and resolution, with an sRGB or Display P3 colour profile, up to poster size.
 - **Large files.** Outputs of hundreds of megabytes are read in chunks, and Gaussian and ORCA outputs of several gigabytes (QM/MM jobs on whole proteins) are condensed while they are read. For files of 1 GB and more, a dialog lets you choose what to load: every Nth step or frame, a range, or the last N, and which vibrations to animate.
@@ -105,6 +106,7 @@ not available.
 | [File formats](docs/file-formats.md) | Every format that can be opened or saved |
 | [Large files and trajectories](docs/large-files-and-trajectories.md) | Very large outputs, choosing what to load, topology plus trajectory, Amber NetCDF, memory |
 | [Jobs](docs/jobs.md) | Calculations on your own servers: setting one up, sending jobs, following them live, files |
+| [The Blue link](docs/blue-link.md) | Sending plots to BlueMolPlot and structures to BlueMolDraft, and back; the link file |
 | [Extensions](extensions/README.md) | Companion programs: the [jobs server](extensions/jobs-server/README.md) for the Jobs window |
 | [Troubleshooting](docs/troubleshooting.md) | Window opens in a browser, files that will not open, Wayland, diagnostics |
 | [Status and limitations](docs/limitations.md) | What has and has not been verified |

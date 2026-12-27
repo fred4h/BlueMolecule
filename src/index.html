@@ -1569,6 +1569,7 @@ ijaqVH/i//4/AwjfmJccfToAAAAASUVORK5CYII=">
           <button data-act="export-calc" title="Gaussian, ORCA, Psi4, Q-Chem, NWChem, GAMESS, MOPAC, xtb, Molpro, Turbomole">Calculation input…</button>
           <button data-act="export-image">Image…</button>
           <button data-act="export-vib" title="Animated XYZ of the selected vibration">Vibration animation</button>
+          <button data-act="send-draft" title="The structure (or the selected atoms) as a 2D drawing in BlueMolDraft">Send to BlueMolDraft</button>
         </div>
       </div>
       <button class="tb" id="btn-jobs" title="Jobs: calculations on your own servers"><svg class="ic"><use href="#i-jobs"/></svg><span>Jobs</span><b id="jobs-badge" class="jobs-badge hidden"></b></button>
@@ -1687,6 +1688,7 @@ ijaqVH/i//4/AwjfmJccfToAAAAASUVORK5CYII=">
               <button class="mini icon" data-act="plot-zoom-fit" id="btn-plot-fit" title="Show the whole plot (or double-click the plot)" aria-label="Fit" disabled><svg class="ic sm"><use href="#i-zoom-fit"/></svg></button>
             </span>
             <button class="mini" data-act="plot-csv" title="Save the data as CSV (only what is shown when zoomed in)">CSV</button>
+            <button class="mini" data-act="plot-send" title="Send this plot to BlueMolPlot: its data as a worksheet and the graph">→ BlueMolPlot</button>
             <button class="mini" data-act="plot-png" title="Save the plot as PNG (as shown)">PNG</button>
             <button class="mini" data-act="plot-svg" title="Save the plot as SVG (as shown)">SVG</button>
             <button class="mini icon" id="btn-plot-collapse" title="Collapse / expand"><svg class="ic sm"><use href="#i-collapse"/></svg></button>
@@ -1738,6 +1740,7 @@ ijaqVH/i//4/AwjfmJccfToAAAAASUVORK5CYII=">
 <script src="native-bridge.js"></script><!--BM:JS:native-bridge-->
 <script src="build-ui.js"></script><!--BM:JS:build-ui-->
 <script src="jobs.js"></script><!--BM:JS:jobs-->
+<script src="blue-link.js"></script><!--BM:JS:blue-link-->
 <script src="app.js"></script><!--BM:JS:app-->
 </body>
 </html>

@@ -21,7 +21,8 @@
    memory.
 10. [Jobs](jobs.md): calculations on your own servers (with the [jobs server](../extensions/jobs-server/README.md)):
     sending jobs, following them live, their files.
-11. [Troubleshooting](troubleshooting.md).
+11. [The Blue link](blue-link.md): plots to BlueMolPlot, structures to BlueMolDraft and back.
+12. [Troubleshooting](troubleshooting.md).
 
 **About the project**
 

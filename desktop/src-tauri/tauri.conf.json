@@ -168,6 +168,15 @@
         "mimeType": "chemical/x-xsf",
         "role": "Viewer",
         "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "bmollink"
+        ],
+        "name": "BlueMolecule link",
+        "mimeType": "application/x-bluemolecule-link",
+        "role": "Viewer",
+        "rank": "Owner"
       }
     ],
     "linux": {

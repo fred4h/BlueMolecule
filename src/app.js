@@ -607,6 +607,7 @@
   async function openFile(file, nameHint) {
     let src;
     try { src = asSource(file, nameHint); } catch (e) { toast(e.message || String(e), true); return null; }
+    if (LINK && LINK.isLink(src.name)) return openLink(src);
     const gz = /\.gz$/i.test(src.name), name = src.name.replace(/\.gz$/i, '');
     const size = Number.isFinite(src.size) ? src.size : null;
     status('Reading ' + src.name + '…');
@@ -2812,6 +2813,120 @@
     try { r = buildPlot(d); } catch (e) { toast(e.message, true); return; }
     if (r.csv) saveFile(`${baseName(d)}_${d.plotType.replace(':', '_')}.csv`, r.csv(plot.zoomed()), 'text/csv');
   }
+  // ---------------- the Blue suite: links to BlueMolPlot and BlueMolDraft (src/blue-link.js, docs/blue-link.md) ----------------
+  const LINK = typeof window !== 'undefined' ? window.BlueLink : null;
+  /** Hands a link to another Blue app: the desktop app starts that app with it; elsewhere it is saved, to be opened
+   *  there with File → Open. */
+  async function sendLink(link) {
+    const target = LINK.APPS[link.to].name, text = LINK.stringify(link), file = LINK.fileName(link);
+    let r = null;
+    try { r = BM.native && BM.native.sendLink ? await BM.native.sendLink(link.to, file, text) : null; } catch (e) { r = { ok: false, error: e.message || String(e) }; }
+    if (r && r.ok) { toast(`Sent to ${target}`); return r; }
+    if (r) { toast((r.error || `${target} could not be started.`) + (r.path ? '' : ' The link was not sent.'), true); return r; }
+    saveFile(file, text, 'application/json');
+    toast(`Saved ${file}: open it in ${target} (File → Open).`);
+    return null;
+  }
+  /** The plot on show, as a table and its graph for BlueMolPlot: each curve, line, set of points or sticks is a pair of
+   *  columns (x, y) of one sheet; the axes keep their titles, units and direction. Plots drawn otherwise go by their CSV. */
+  function plotLink(d) {
+    const r = buildPlot(d), s = r.spec || {};
+    const split = l => { const m = /^(.*?)\s*\(([^()]*)\)\s*$/.exec(String(l || '')); return m ? [m[1], m[2]] : [String(l || ''), '']; };
+    const [xn, xu] = split(s.xLabel), [yn, yu] = split(s.yLabel);
+    const cols = [], series = [];
+    const add = (name, xs, ys, type) => {
+      if (!xs.length) return;
+      series.push({ x: cols.length, y: cols.length + 1, name, type });
+      cols.push({ name: xn || 'x', units: xu, role: 'X', values: xs }, { name: name || yn || 'y', units: yu, role: 'Y', values: ys });
+    };
+    (s.series || []).forEach((se, k) => se && se.x && add(se.name || (s.series.length > 1 ? (yn || 'y') + ' ' + (k + 1) : yn), Array.from(se.x), Array.from(se.y), 'line'));
+    if (s.points && s.points.length) add(yn, s.points.map(p => p.x), s.points.map(p => p.y), 'linesymbol');
+    (s.lines || []).forEach(L => L && L.pts && add(L.name, L.pts.map(p => p.x), L.pts.map(p => p.y), 'linesymbol'));
+    if (s.sticks && s.sticks.length) add(s.series && s.series.length ? 'Sticks' : yn, s.sticks.map(p => p.x), s.sticks.map(p => p.y), 'stem');
+    const pick = plotTypes(d).find(x => x[0] === d.plotType), spectrum = { ir: 'IR spectrum', raman: 'Raman spectrum', uv: 'UV-Vis spectrum', ecd: 'ECD spectrum', nmr: 'NMR spectrum' }[d.plotType];
+    const what = spectrum || (pick ? pick[1] : String(d.plotType)), title = `${what} of ${d.name}`;
+    const graph = { title, series, x: { title: s.xLabel || '', reverse: !!s.reverseX }, y: { title: s.yLabel || '', reverse: !!s.invertY, scale: s.logY ? 'log10' : 'linear' } };
+    let items;
+    if (series.length) items = [LINK.table(what, cols, graph, 'From ' + d.name + ' (BlueMolecule ' + VERSION + ')')];
+    else {
+      const cc = r.csv ? LINK.csvColumns(r.csv(false)) : [];
+      if (!cc.length) throw new Error('This plot has no data to send.');
+      items = [LINK.table(what, cc, { title, series: cc.slice(1).filter(c => c.values.some(v => typeof v === 'number')).map((c, k) => ({ x: 0, y: cc.indexOf(c), name: c.name, type: 'linesymbol' })), x: { title: cc[0].name }, y: { title: '' } }, 'From ' + d.name)];
+    }
+    return LINK.make({ app: 'BlueMolecule', version: VERSION }, 'bluemolplot', title, items);
+  }
+  async function sendPlot() {
+    const d = state.active; if (!d || !d.plotType) return toast('Show a plot first.', true);
+    if (!LINK) return;
+    let link;
+    try { link = plotLink(d); } catch (e) { toast(e.message, true); return; }
+    await sendLink(link);
+  }
+  /** The structure (or the selected atoms) for BlueMolDraft: its SMILES, which BlueMolDraft lays out in 2D, and a
+   *  molfile with the bonds as drawn here. */
+  async function sendStructure() {
+    const d = state.active; if (!d || !LINK) return toast('Open a structure first.', true);
+    const g = geomFor(d), t = topoFrame(d), sel = (d.selection || []).filter(i => g.Z[i] > 0);
+    const keep = sel.length ? sel.slice().sort((a, b) => a - b) : g.Z.map((z, i) => (z > 0 ? i : -1)).filter(i => i >= 0);
+    if (!keep.length) return toast('There are no atoms to send.', true);
+    if (keep.length > 500) return toast(`${keep.length} atoms is more than a drawing holds: select the part to send (500 atoms at most).`, true);
+    const map = new Map(keep.map((i, k) => [i, k]));
+    const Z = keep.map(i => g.Z[i]), xyz = [];
+    for (const i of keep) xyz.push(g.xyz[3 * i], g.xyz[3 * i + 1], g.xyz[3 * i + 2]);
+    const bonds = t.bonds.filter(b => map.has(b[0]) && map.has(b[1])).map(b => [map.get(b[0]), map.get(b[1]), b[2] === undefined ? 1 : b[2]]);
+    const fc = keep.map(i => (t.formalCharges && t.formalCharges[i]) || 0);
+    let smiles = '';
+    try { smiles = BM.chem.toSmiles({ Z, bonds, formalCharges: fc }); } catch (e) { smiles = ''; }
+    const name = baseName(d) + (sel.length ? '_selection' : '');
+    const mol = BM.writers.mol({ Z, xyz, bonds, title: name });
+    const m = d.data.meta || {};
+    const link = LINK.make({ app: 'BlueMolecule', version: VERSION }, 'bluemoldraft', name,
+      [LINK.molecule(name, { smiles, format: 'mol', data: mol, charge: sel.length ? undefined : m.charge, multiplicity: sel.length ? undefined : m.multiplicity, source: d.name })]);
+    await sendLink(link);
+  }
+  /** Whether a V2000 molfile is a 2D drawing (every z coordinate 0). */
+  function molIsFlat(text) {
+    const L = String(text).split(/\r?\n/), n = parseInt((L[3] || '').slice(0, 3), 10);
+    if (!(n > 0) || /V3000/.test(L[3] || '')) return false;
+    for (let i = 4; i < 4 + n && i < L.length; i++) if (Math.abs(parseFloat(L[i].slice(20, 30)) || 0) > 1e-4) return false;
+    return true;
+  }
+  /** A link from another Blue app: its molecules open here (SMILES become 3D structures), its tables are noted. */
+  async function openLink(src) {
+    let link;
+    try { link = LINK.parse(new TextDecoder('utf-8').decode(await readBytes(src, false))); } catch (e) { toast(src.name + ': ' + e.message, true); return null; }
+    let first = null, n = 0;
+    const from = link.from.app || 'another app';
+    for (const it of link.items) {
+      if (it.type !== 'molecule') continue;
+      try {
+        let data;
+        const flat = it.data && it.format === 'mol' && molIsFlat(it.data);
+        let fileName = it.name + '.' + (it.format || 'mol');
+        if (it.smiles && (!it.data || flat)) {   // a 2D drawing: built in 3D from its SMILES, as a PubChem SMILES is
+          const b = BM.chem.smilesTo3D(it.smiles, { seed: 1 }), mol = b.mol, arom = new Set(b.aromaticBonds || []);
+          fileName = it.name + '.mol';
+          data = BM.emptyDataset('built', fileName);
+          data.program = 'BlueMolecule, from ' + from + "'s SMILES";
+          data.title = it.name;
+          data.bonds = mol.bonds.map((bd, k) => [bd[0], bd[1], arom.has(k) ? 1.5 : bd[2]]);
+          const fr = { Z: Array.from(mol.Z), xyz: Float64Array.from(mol.xyz), energy: null, energies: null, label: 'Built from the SMILES ' + it.smiles, converged: false, opt: null, atomNames: null, resNames: null, resIds: null };
+          if (mol.formalCharges && mol.formalCharges.some(q => q)) fr.formalCharges = Array.from(mol.formalCharges, q => q || 0);
+          data.frames = [fr];
+          data.warnings.push('Built in 3D from the SMILES that ' + from + ' sent, ' + it.smiles + ', with BlueMolecule\'s builder and clean-up force field.' + (b.warnings.length ? ' ' + b.warnings.join(' ') : ''));
+        } else data = BM.parseFile(fileName, it.data);
+        if (Number.isInteger(it.charge)) data.meta = Object.assign({}, data.meta, { charge: it.charge });
+        if (Number.isInteger(it.multiplicity)) data.meta = Object.assign({}, data.meta, { multiplicity: it.multiplicity });
+        const d = openData(fileName, data, ' from ' + from);
+        if (d) { first = first || d; n++; }
+      } catch (e) { toast(`${it.name}: ${e.message}`, true); }
+    }
+    const tables = link.items.filter(it => it.type === 'table').length;
+    if (n) toast(`${n} structure${n > 1 ? 's' : ''} from ${from}` + (tables ? ` (${tables} table${tables > 1 ? 's' : ''} left out: BlueMolPlot opens those)` : '') + (link.warnings.length ? ` (${link.warnings.join('; ')})` : ''));
+    else toast(`${src.name}: nothing here for BlueMolecule${tables ? ' (its tables are for BlueMolPlot)' : ''}.`, true);
+    return first;
+  }
+
   /** The zoom buttons show whether the plot is zoomed: the exports then hold only what is shown. */
   function onPlotZoom(zoomed) {
     const fit = $('#btn-plot-fit'), out = $('#btn-plot-zoom-out');
@@ -3645,6 +3760,8 @@
         case 'view-z': R.viewAlong('z'); break;
         case 'view-center-sel': { const d = state.active; if (d && d.selection.length) R.centerOn(d.selection[d.selection.length - 1]); break; }
         case 'plot-csv': plotCSV(); break;
+        case 'plot-send': sendPlot(); break;
+        case 'send-draft': sendStructure(); break;
         case 'plot-zoom-in': plot.zoomIn(); break;
         case 'plot-zoom-out': plot.zoomOut(); break;
         case 'plot-zoom-fit': plot.fit(); break;

@@ -12,7 +12,7 @@
  *                 bmRead {id, fileId, offset, length} → {ok, base64, offset, length, eof} (≤ 8 MB of base64);
  *   'tauri-app' — the desktop app (desktop/src-tauri, Tauri 2; window.__TAURI__ and window.BM_TAURI). Requests are
  *                 Tauri commands (bm_save, bm_read, bm_obabel, bm_copy, bm_log, bm_open_dialog, bm_open_url,
- *                 bm_update_check, bm_update_install). Documents from the command line, "Open with" and a second
+ *                 bm_update_check, bm_update_install, bm_send_link: a Blue link opened in BlueMolPlot or BlueMolDraft). Documents from the command line, "Open with" and a second
  *                 launch come from bm_ready and "bm-open" events as {name, size, fileId}, read with bm_read;
  *   'launcher'  — the Python launcher (window.BM_LAUNCH; HTTP endpoints on 127.0.0.1);
  *   'browser'   — a plain browser: save/copy report "not handled" (null) so the UI uses its own paths.
@@ -158,6 +158,12 @@
     return !!(r && r.ok);
   }
   /** Plain text to the system clipboard. true/false, or null when the host has no native clipboard. */
+  /** A Blue link (src/blue-link.js) handed to another Blue app: {ok, path, how, error}; null where this host cannot
+   *  start other apps (the page then saves the link instead). */
+  async function sendLink(target, name, text) {
+    if (kind !== 'tauri-app') return null;
+    return invoke('bm_send_link', { target: String(target), name: String(name || 'blue-link'), data: String(text) });
+  }
   function copyText(text) {
     if (!appBridge()) return Promise.resolve(null);
     if (kind === 'tauri-app') return invoke('bm_copy', { text: String(text == null ? '' : text) }).then(ok => !!ok, () => false);
@@ -427,7 +433,7 @@
     _resolve, _receiveFile, _receiveLargeFile, _parseFormats: parseFormats,
     lastSave: null
   };
-  if (kind === 'tauri-app') { native.openDialog = openDialog; native.updates = updates; }
+  if (kind === 'tauri-app') { native.openDialog = openDialog; native.updates = updates; native.sendLink = sendLink; }
   BM.native = native;
   if (kind === 'linux-app') qtConnect();
   if (kind === 'tauri-app') { installAppShims(); tauriStart(); }

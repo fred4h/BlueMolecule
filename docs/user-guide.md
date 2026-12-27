@@ -132,7 +132,8 @@ Press **?** in the window to see this list.
 - **Open**: open files.
 - **Download**: a molecule from PubChem or a structure from the Protein Data Bank (see
   [Downloading from PubChem and the PDB](#downloading-from-pubchem-and-the-pdb)). Narrow windows show only its icon.
-- **Export**: Save as…, Calculation input…, Image…, Vibration animation (see [Saving and exporting](#saving-and-exporting)).
+- **Export**: Save as…, Calculation input…, Image…, Vibration animation (see [Saving and exporting](#saving-and-exporting)),
+  and Send to BlueMolDraft (the structure, or the selected atoms, as a 2D drawing; see [the Blue link](blue-link.md)).
 - **Jobs**: calculations on your own servers. Send them, follow them, open their files (see [Jobs](jobs.md)). Its
   number counts the jobs queued or running. Narrow windows show only its icon.
 - **Ball & stick / Sticks / Spacefill / Wire**: the basic display style for the whole document. With display rows
