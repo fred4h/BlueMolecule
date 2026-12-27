@@ -148,6 +148,44 @@ fn safe_name(name: &str) -> String {
     }
 }
 
+/// Write a file through a temporary file next to it, so that a failed write (a full disk) never leaves half a file in
+/// place of the old one. A link is followed (the file it points to is written, the link stays), and a file written
+/// again keeps its permissions.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let target = match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
+        _ => path.to_path_buf(),
+    };
+    let old = std::fs::metadata(&target).ok();
+    if let Some(m) = &old {
+        if !m.is_file() {
+            return std::fs::write(&target, bytes);
+        }
+        OpenOptions::new().write(true).open(&target)?; // a read-only file is not replaced behind the user's back
+    }
+    let mut name = target.file_name().unwrap_or_default().to_os_string();
+    name.push(".part");
+    let tmp = target.with_file_name(name);
+    let Ok(mut f) = File::create(&tmp) else {
+        // no new file can be made in this folder (its rights, or a name that is too long): write directly
+        return std::fs::write(&target, bytes);
+    };
+    let written = f.write_all(bytes).and_then(|_| f.sync_all());
+    drop(f);
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp); // a full disk: the file on disk stays as it was
+        return Err(e);
+    }
+    if let Some(m) = old {
+        let _ = std::fs::set_permissions(&tmp, m.permissions());
+    }
+    std::fs::rename(&tmp, &target).or_else(|_| {
+        // some file systems refuse to replace: write directly
+        let _ = std::fs::remove_file(&tmp);
+        std::fs::write(&target, bytes)
+    })
+}
+
 // ---------------------------------------------------------------- commands
 
 #[tauri::command]
@@ -217,7 +255,7 @@ async fn bm_save(app: AppHandle, test: State<'_, SelfTest>, name: String, data: 
     let Some(path) = target else {
         return Ok(SaveReply { ok: false, cancelled: true, path: None, error: None });
     };
-    Ok(match std::fs::write(&path, &bytes) {
+    Ok(match write_atomic(&path, &bytes) {
         Ok(()) => SaveReply { ok: true, cancelled: false, path: Some(path.display().to_string()), error: None },
         Err(e) => SaveReply { ok: false, cancelled: false, path: None, error: Some(format!("{}: {}", path.display(), e)) },
     })
