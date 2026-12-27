@@ -1,6 +1,8 @@
 # BlueMolecule release builds: when a release is published on GitHub (tag vX.Y.Z), build the desktop app on Linux,
 # Windows and macOS, sign the update packages with BlueMolecule's update key, and attach the installers, the update
-# files (latest.json and .sig) and the single-file BlueMolecule.html to that release.
+# files (latest.json and .sig) and the single-file BlueMolecule.html to that release. Each system's build adds its
+# entries to latest.json; a last job puts them together again, because two builds that finish at the same moment can
+# overwrite each other's entries.
 #
 # Needs, once (see docs/developer-guide.md, "Releases"):
 #   desktop/updater-key.pub                   the public update key (in git)
@@ -131,6 +133,84 @@ jobs:
           includeUpdaterJson: true
           updaterJsonPreferNsis: true
           args: ${{ matrix.args }} --config src-tauri/tauri.release.conf.json
+      # tauri-action leaves the latest.json it uploaded in the workspace: this system's entries, for the last job
+      - name: This system's entries of latest.json
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: latest-json-${{ matrix.name }}
+          path: latest.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  updater:
+    name: latest.json
+    needs: [check, build]
+    if: always() && needs.check.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: The entries of each system
+        uses: actions/download-artifact@v4
+        with:
+          pattern: latest-json-*
+          path: parts
+      - name: Put latest.json together
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.check.outputs.tag }}
+          SYSTEMS: 'linux,windows,macos'
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir current 2>/dev/null || true
+          status=0
+          python3 - <<'PY' || status=$?
+          import json, os, sys
+
+          PREFIX = {'linux': 'linux-', 'windows': 'windows-', 'macos': 'darwin-'}
+          NEEDED = {'linux': ['linux-x86_64'], 'windows': ['windows-x86_64'], 'macos': ['darwin-aarch64', 'darwin-x86_64']}
+          NAMES = {'linux': 'Linux', 'windows': 'Windows', 'macos': 'macOS'}
+
+          def load(path):
+              try:
+                  with open(path, encoding='utf-8') as f:
+                      data = json.load(f)
+                  return data if isinstance(data, dict) and isinstance(data.get('platforms'), dict) else None
+              except (OSError, ValueError):
+                  return None
+
+          systems = [s for s in os.environ['SYSTEMS'].split(',') if s in PREFIX]
+          current = load('current/latest.json')
+          merged = dict(current) if current else {}
+          platforms = dict(current['platforms']) if current else {}
+          built = []
+          for s in systems:
+              part = load(f'parts/latest-json-{s}/latest.json')
+              if not part:
+                  continue
+              built.append(s)
+              # each build is the authority for its own system's entries
+              platforms = {k: v for k, v in platforms.items() if not k.startswith(PREFIX[s])}
+              platforms.update({k: v for k, v in part['platforms'].items() if k.startswith(PREFIX[s])})
+              for key in ('version', 'notes'):
+                  if part.get(key) is not None:
+                      merged[key] = part[key]
+              if str(part.get('pub_date') or '') > str(merged.get('pub_date') or ''):
+                  merged['pub_date'] = part['pub_date']
+          if not built and not current:
+              print('::error::No build made update files, so there is no latest.json.')
+              sys.exit(1)
+          merged['platforms'] = dict(sorted(platforms.items()))
+          missing = [s for s in systems if not all(k in platforms for k in NEEDED[s])]
+          print('latest.json, version', merged.get('version'), 'with', ', '.join(merged['platforms']) or 'no systems')
+          if merged != current:
+              with open('latest.json', 'w', encoding='utf-8') as f:
+                  json.dump(merged, f, indent=2)
+          if missing:
+              print('::error::latest.json has no update for ' + ', '.join(NAMES[s] for s in missing) +
+                    ': see that build above, then run the release build again ("Run workflow" with the tag).')
+              sys.exit(2)
+          PY
+          if [ -f latest.json ]; then gh release upload "$TAG" latest.json --clobber --repo "$GITHUB_REPOSITORY"; fi
+          exit $status
 
   page:
     needs: check
