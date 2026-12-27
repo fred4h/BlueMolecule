@@ -1,0 +1,8 @@
+run 52048555489
+commit aa8ec903bdd32ce673b843075f5ed621729bda55
+branch claude/2.8-overnight
+build result success
+url https://github.com/fred4h/BlueMolecule/actions/runs/52048555489
+report-linux: exit=0 seconds=14 peak=1127MB
+report-macos: exit=0 seconds=10 peak=1081MB
+report-windows: exit=0 seconds=28 peak=641MB
