@@ -56,7 +56,12 @@ done
 echo "                             ****ORCA TERMINATED NORMALLY****"
 ''',
     'g16': r'''#!/bin/bash
-cat > /dev/null
+# g16 < input > output, or g16 input.com (writes input.log, and the checkpoint the input names)
+if [ -n "$1" ]; then
+  inp="$1"; [ -f "$inp" ] || { echo "no input $inp" >&2; exit 2; }; exec > "${1%.*}.log"
+  grep -i '^%\(nprocshared\|mem\)=' "$inp"; echo "FAKE_G16_ENV=${FAKE_G16_ENV:-}"
+  chk=$(sed -n 's/^%[Cc][Hh][Kk]=//p' "$inp"); [ -n "$chk" ] && echo "checkpoint" > "$chk"
+else cat > /dev/null; fi
 echo " Entering Gaussian System, scratch $GAUSS_SCRDIR"
 for s in 1 2; do echo " SCF Done:  E(RB3LYP) =  -76.40${s}000000     A.U. after   10 cycles"; echo " Step number   $s out of a maximum of  100"; sleep "${FAKE_DELAY:-0.1}"; done
 echo " Normal termination of Gaussian 16 at Sat Dec 26 12:00:00 2026."
@@ -89,6 +94,49 @@ case "$1" in
   *) echo "gmx: unknown $1" >&2; exit 1;;
 esac
 ''',
+    # helpers (1.2): ORCA's force-field converter, Gaussian's formchk, AmberTools' MCPB.py chain, sander calling ORCA
+    'orca_mm': r'''#!/bin/bash
+[ "$1" = -convff ] && [ "$2" = -AMBER ] && [ -f "$3" ] || { echo "orca_mm: bad arguments $*" >&2; exit 2; }
+b="${3%.prmtop}"; echo "fake ORCAFF from $3" > "$b.ORCAFF.prms"; echo "orca_mm: wrote $b.ORCAFF.prms"
+''',
+    'formchk': r'''#!/bin/bash
+[ -f "$1" ] || { echo "formchk: no $1" >&2; exit 2; }; echo "fchk" > "${2:-${1%.chk}.fchk}"
+''',
+    'metalpdb2mol2.py': r'''#!/bin/bash
+while [ $# -gt 0 ]; do case "$1" in -i) i="$2"; shift;; -o) o="$2"; shift;; -c) c="$2"; shift;; esac; shift; done
+[ -f "$i" ] || exit 2; echo "@<TRIPOS>MOLECULE charge $c" > "$o"
+''',
+    'antechamber': r'''#!/bin/bash
+while [ $# -gt 0 ]; do case "$1" in -i) i="$2"; shift;; -o) o="$2"; shift;; esac; shift; done
+[ -f "$i" ] || exit 2; echo "@<TRIPOS>MOLECULE" > "$o"
+''',
+    'parmchk2': r'''#!/bin/bash
+while [ $# -gt 0 ]; do case "$1" in -i) i="$2"; shift;; -o) o="$2"; shift;; esac; shift; done
+[ -f "$i" ] || exit 2; echo "remark frcmod" > "$o"
+''',
+    'MCPB.py': r'''#!/bin/bash
+while [ $# -gt 0 ]; do case "$1" in -i) in="$2"; shift;; -s) step="$2"; shift;; esac; shift; done
+g=$(sed -n 's/^group_name //p' "$in")
+case "$step" in
+  1) for f in small_opt small_fc large_mk; do c=$g"_small_opt"; [ $f = large_mk ] && c=$g"_large_mk"
+       printf '%%Chk=%s.chk\n%%Mem=3000MB\n%%NProcShared=2\n#P B3LYP/6-31G* Opt\n\nmodel\n\n1 1\nZn 0 0 0\n\n' "$c" > "${g}_$f.com"; done; echo "MCPB.py step 1 done";;
+  2) [ -f "${g}_small_opt.fchk" ] && [ -f "${g}_small_fc.log" ] || { echo "step 2: missing fchk or log" >&2; exit 3; }; echo frcmod > "${g}_mcpbpy.frcmod";;
+  3) [ -f "${g}_large_mk.log" ] || { echo "step 3: no large_mk log" >&2; exit 3; }; echo mol2 > ZN1.mol2;;
+  4) printf 'source leaprc.protein.ff14SB\nmol = loadpdb %s_mcpbpy.pdb\nbond mol.4.ZN mol.2.SG\nsaveamberparm mol %s_dry.prmtop %s_dry.inpcrd\nquit\n' "$g" "$g" "$g" > "${g}_tleap.in"; echo pdb > "${g}_mcpbpy.pdb";;
+  *) exit 4;;
+esac
+''',
+    'tleap': r'''#!/bin/bash
+[ "$1" = -s ] && [ "$2" = -f ] && [ -f "$3" ] || { echo "tleap: usage" >&2; exit 2; }
+grep '^bond ' "$3"
+for f in $(sed -n 's/^saveamberparm [^ ]* //p' "$3"); do echo "%FLAG POINTERS" > "$f"; done
+''',
+    'sander': r'''#!/bin/bash
+out=mdout; while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift;; -i|-p|-c) [ -f "$2" ] || { echo "missing $2" >&2; exit 3; }; shift;; esac; shift; done
+[ -f orc_job.tpl ] || { echo "no orc_job.tpl" >&2; exit 4; }
+command -v orca > /dev/null || { echo "sander: orca is not on the PATH" >&2; exit 5; }
+echo "  QMMM: EXTERN ORCA" > "$out"; echo " NSTEP =      10   TIME(PS) =       0.005  TEMP(K) =   300.00" >> "$out"
+''',
     # a program added in config.json: command lines of its own executables
     'xtb': r'''#!/bin/bash
 [ -f "$1" ] || { echo "xtb: no file $1" >&2; exit 2; }
@@ -118,7 +166,7 @@ class Agent:
             setup = ['export PATH=%s:$PATH' % bindir]
             conf = {'name': 'test server', 'listen': '127.0.0.1:%d' % self.port, 'jobs_dir': os.path.join(tmp, 'jobs'),
                     'token_file': os.path.join(tmp, 'token'), 'cpu_slots': 4, 'gpus': 1,
-                    'programs': {'orca': {'setup': setup, 'exe': 'orca'}, 'gaussian': {'setup': setup, 'exe': 'g16'},
+                    'programs': {'orca': {'setup': setup, 'exe': 'orca'}, 'gaussian': {'setup': setup + ['export FAKE_G16_ENV=yes'], 'exe': 'g16'},
                                  'amber': {'setup': setup}, 'gromacs': {'setup': setup},
                                  'xtb': {'label': 'xtb (semiempirical)', 'exes': ['xtb', 'crest'], 'setup': setup},
                                  'Bad Name': {'exes': ['x']}, 'noexes': {'label': 'nothing to run'}}}
@@ -186,6 +234,7 @@ def main():
     a.start()
     try:
         run(a, tmp, env)
+        run_helpers(a, tmp)
         a.stop()
         run_tls(tmp, env)
         run_telegram(tmp, env)
@@ -373,6 +422,85 @@ def run(a, tmp, env):
     a.start()
     e = a.wait_state(e['id'], ('done', 'failed', 'interrupted'))
     check(e['state'] == 'done' and e.get('exit') == 0, 'a job that ended while the service was stopped is done, from its exit status: %s %s' % (e['state'], e.get('message')))
+
+
+def upload_and_start(a, jid, files):
+    for name, data in files.items():
+        st, b, _ = a.call('PUT', '/jobs/%s/files/%s?offset=0' % (jid, name), raw=data.encode() if isinstance(data, str) else data)
+        check(st == 200, 'upload %s: %s %s' % (name, st, b))
+    st, b, _ = a.call('POST', '/jobs/%s/start' % jid, {})
+    check(st == 200, 'start after the uploads: %s %s' % (st, b))
+
+
+def run_helpers(a, tmp):
+    """1.2: helpers before an input (orca_mm), programs used by a job (sander + ORCA, MCPB.py + Gaussian), and the
+    service's own helpers bm-link0 and bm-leap-bonds."""
+    st, info, _ = a.call('GET', '/info')
+    check({'prep', 'uses', 'bm-link0', 'bm-leap-bonds'} <= set(info.get('features', [])) and info['version'] == '1.2', 'features of 1.2: %s %s' % (info.get('version'), info.get('features')))
+    P = info['programs']
+    check(P['orca'].get('helpers') == ['orca_mm'] and P['gaussian'].get('helpers') == ['formchk'], 'helpers found next to ORCA and Gaussian: %s %s' % (P['orca'].get('helpers'), P['gaussian'].get('helpers')))
+    check({'MCPB.py', 'metalpdb2mol2.py', 'antechamber', 'parmchk2', 'tleap', 'sander'} <= set(P['amber']['executables']), 'AmberTools for MCPB.py: %s' % P['amber']['executables'])
+    # ORCA QM/MM: orca_mm makes the force-field file before ORCA runs
+    inp = '! QMMM B3LYP def2-SVP Opt\n%qmmm\n  ORCAFFFilename "site.ORCAFF.prms"\n  QMAtoms {0:3} end\nend\n*pdbfile 0 1 site.pdb\n'
+    st, j, _ = a.call('POST', '/jobs', {'program': 'orca', 'name': 'qmmm', 'input': {'name': 'site.inp', 'text': inp}, 'files': ['site.pdb', 'site.prmtop'],
+                                         'prep': ['orca_mm -convff -AMBER site.prmtop']})
+    check(st == 200 and j.get('prep') == [['orca_mm', '-convff', '-AMBER', 'site.prmtop']], 'an ORCA job with a prep line: %s' % (j if st != 200 else j.get('prep')))
+    upload_and_start(a, j['id'], {'site.pdb': 'ATOM\n', 'site.prmtop': '%VERSION\n'})
+    q = a.wait_state(j['id'], ('done', 'failed'))
+    names = [f['name'] for f in q.get('files', [])]
+    check(q['state'] == 'done' and 'site.ORCAFF.prms' in names, 'orca_mm ran first, then ORCA: %s %s %s' % (q['state'], q.get('message'), names))
+    st, log, _ = a.call('GET', '/jobs/%s/files/job.log' % j['id'])
+    check(b'orca_mm: wrote site.ORCAFF.prms' in log, 'orca_mm wrote to job.log')
+    for bad, why in ((['g16 x.com'], 'runs orca_mm here'), (['orca_mm -convff -AMBER ../x.prmtop'], '".." is not allowed'), (['orca_mm a; rm x'], 'shell syntax')):
+        st, b, _ = a.call('POST', '/jobs', {'program': 'orca', 'input': {'name': 'x.inp', 'text': '!\n'}, 'prep': bad})
+        check(st == 400 and why in b['error'], 'prep %s refused: %s' % (bad, b))
+    st, b, _ = a.call('POST', '/jobs', {'program': 'amber', 'commands': 'tleap -f x', 'prep': ['orca_mm x']})
+    check(st == 400 and 'come before an input' in b['error'], 'prep lines are for input jobs: %s' % b)
+    # programs used by a job
+    st, b, _ = a.call('POST', '/jobs', {'program': 'amber', 'commands': 'g16 x.com'})
+    check(st == 400 and 'not "g16"' in b['error'], 'Gaussian is not run from an Amber job by itself: %s' % b)
+    for uses, why in ((['nothing'], 'Unknown program'), (['amber'], 'Unknown program'), ('gaussian', 'list of up to 4')):
+        st, b, _ = a.call('POST', '/jobs', {'program': 'amber', 'commands': 'tleap -f x', 'uses': uses})
+        check(st == 400 and why in b['error'], 'uses %s refused: %s' % (uses, b))
+    st, b, _ = a.call('POST', '/jobs', {'program': 'amber', 'commands': 'bm-link0 x.com eight 16GB'})
+    check(st == 400 and 'bm-link0 INPUT NPROC MEM' in b['error'], 'bm-link0 arguments checked: %s' % b)
+    st, b, _ = a.call('POST', '/jobs', {'program': 'amber', 'commands': 'mpirun -np 2 bm-leap-bonds a b'})
+    check(st == 400 and 'mpirun' in b['error'], 'helpers do not run under mpirun: %s' % b)
+    # sander with ORCA as the external QM program
+    st, j, _ = a.call('POST', '/jobs', {'program': 'amber', 'name': 'sander qmmm', 'uses': ['orca'], 'files': ['q.mdin', 'q.prmtop', 'q.rst7', 'orc_job.tpl'],
+                                         'commands': 'sander -O -i q.mdin -p q.prmtop -c q.rst7 -o q.mdout -r q_out.rst7 -x q.nc'})
+    check(st == 200 and j.get('uses') == ['orca'] and j['output'] == 'q.mdout', 'sander + ORCA: %s' % (j if st != 200 else j.get('uses')))
+    upload_and_start(a, j['id'], {'q.mdin': '&cntrl\n/\n', 'q.prmtop': 'x', 'q.rst7': 'x', 'orc_job.tpl': '! B3LYP\n'})
+    q = a.wait_state(j['id'], ('done', 'failed'))
+    check(q['state'] == 'done', 'sander found ORCA: %s %s' % (q['state'], q.get('message')))
+    # MCPB.py from start to tleap, with Gaussian
+    mcpb = ['metalpdb2mol2.py -i ZN.pdb -o ZN.mol2 -c 2', 'antechamber -fi pdb -fo mol2 -i LIG.pdb -o LIG.mol2 -c bcc -nc -1 -at gaff -rn LIG -pf y',
+            'parmchk2 -i LIG.mol2 -o LIG.frcmod -f mol2', 'MCPB.py -i site.in -s 1', 'bm-link0 site_small_opt.com 6 12GB', 'bm-link0 site_small_fc.com 6 12GB',
+            'bm-link0 site_large_mk.com 6 12GB', 'g16 site_small_opt.com', 'g16 site_small_fc.com', 'formchk site_small_opt.chk site_small_opt.fchk',
+            'g16 site_large_mk.com', 'MCPB.py -i site.in -s 2', 'MCPB.py -i site.in -s 3', 'MCPB.py -i site.in -s 4',
+            'bm-leap-bonds site_tleap.in site_ss_bonds.txt', 'tleap -s -f site_tleap.in']
+    st, j, _ = a.call('POST', '/jobs', {'program': 'amber', 'name': 'mcpb', 'uses': ['gaussian'], 'threads': 6,
+                                         'files': ['site.pdb', 'ZN.pdb', 'LIG.pdb', 'site.in', 'site_ss_bonds.txt'], 'commands': '\n'.join(mcpb)})
+    check(st == 200 and j['output'] == 'job.log', 'an MCPB.py job: %s' % (j if st != 200 else j['output']))
+    upload_and_start(a, j['id'], {'site.pdb': 'ATOM\n', 'ZN.pdb': 'HETATM\n', 'LIG.pdb': 'HETATM\n', 'site.in': 'original_pdb site.pdb\ngroup_name site\n',
+                                  'site_ss_bonds.txt': 'bond mol.10.SG mol.20.SG\n'})
+    q = a.wait_state(j['id'], ('done', 'failed'), timeout=40)
+    check(q['state'] == 'done', 'the MCPB.py job ran to the end: %s %s' % (q['state'], q.get('message')))
+    st, glog, _ = a.call('GET', '/jobs/%s/files/site_small_opt.log' % j['id'])
+    check(b'%NProcShared=6' in glog and b'%Mem=12GB' in glog and b'NProcShared=2' not in glog, 'bm-link0 set the threads and memory: %s' % glog[:120])
+    check(b'FAKE_G16_ENV=yes' in glog, 'Gaussian ran with its own setup lines')
+    st, tl, _ = a.call('GET', '/jobs/%s/files/site_tleap.in' % j['id'])
+    check(b'mol = loadpdb site_mcpbpy.pdb\nbond mol.10.SG mol.20.SG\n' in tl, 'bm-leap-bonds put the disulfide after loadpdb: %s' % tl)
+    names = [f['name'] for f in q.get('files', [])]
+    check('site_dry.prmtop' in names and 'site_small_opt.fchk' in names, 'tleap wrote the topology: %s' % names)
+    st, rs, _ = a.call('GET', '/jobs/%s/files/run.sh' % j['id'])
+    check(b'export GAUSS_SCRDIR="$PWD"' in rs and b'--link0 site_small_opt.com 6 12GB' in rs and b'export FAKE_G16_ENV=yes' in rs, 'run.sh: Gaussian setup, scratch and the helpers')
+    # a helper that fails stops the job
+    st, j, _ = a.call('POST', '/jobs', {'program': 'amber', 'name': 'bad bonds', 'files': ['t.in', 'b.txt'], 'commands': 'bm-leap-bonds t.in b.txt'})
+    upload_and_start(a, j['id'], {'t.in': 'source leaprc.protein.ff14SB\nquit\n', 'b.txt': 'bond mol.1.SG mol.2.SG\n'})
+    q = a.wait_state(j['id'], ('done', 'failed'))
+    st, log, _ = a.call('GET', '/jobs/%s/files/job.log' % j['id'])
+    check(q['state'] == 'failed' and b'no "x = loadpdb file" line' in log, 'bm-leap-bonds without loadpdb fails the job: %s' % q['state'])
 
 
 def run_tls(tmp, env):

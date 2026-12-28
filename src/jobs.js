@@ -585,7 +585,8 @@
     }
 
     // ---------------------------------------------------------------- a new job
-    /** pre: {program, name, inputName, text, threads} (the calculation dialog's input) */
+    /** pre: {program, name, inputName, text, threads} (the calculation dialog's input); the QM/MM and metal-site
+     *  helpers add {commands (text), files: [{name, text | blob}], prep: [command lines before the input], uses: [program ids]} */
     async function newJob(pre) {
       pre = pre || {};
       const srv = current();
@@ -596,6 +597,17 @@
       const start = progs.find(p => p.ready && p.id === pre.program) || progs.find(p => p.ready);
       if (!start) { toast(`No program is ready on ${srv.name}: see the settings of its jobs server (config.json).`, true); return; }
       const files = [];
+      for (const f of pre.files || []) {
+        const blob = f.blob || new Blob([f.text || ''], { type: 'text/plain' });
+        files.push(typeof File === 'function' ? new File([blob], f.name) : Object.assign(blob, { name: f.name }));
+      }
+      const prep = (pre.prep || []).slice(), uses = (pre.uses || []).slice();
+      const feats = info.features || [], missing = (prep.length && feats.indexOf('prep') < 0) || (uses.length && feats.indexOf('uses') < 0) ||
+        String(pre.commands || '').split('\n').some(l => /^\s*bm-/.test(l) && feats.indexOf(l.trim().split(/\s+/)[0]) < 0);
+      const label = id => (info.programs && info.programs[id] && info.programs[id].label) || id;
+      const extra = [prep.length ? `First: <code>${prep.map(esc).join('</code>, <code>')}</code>.` : '',
+        uses.length ? `With the setup of ${uses.map(u => esc(label(u))).join(' and ')} on ${esc(srv.name)} (${uses.map(u => esc(label(u))).join(' and ')} must be ready there).` : '',
+        missing ? `<b>The jobs server on ${esc(srv.name)} is version ${esc(info.version || '?')}: this job needs 1.2 or newer. Update it (extensions/jobs-server: bash install.sh) and try again.</b>` : ''].filter(Boolean).join(' ');
       let threadsSet = !!pre.threads, gpuSet = false, sending = false;
       const body = `<div data-jobs-view="new" class="jobs-new">
         <div class="two"><label class="field"><span>Program</span><select data-n="program">${progs.map(p =>
@@ -609,6 +621,7 @@
           <textarea data-n="commands" class="jobs-cmds" spellcheck="false"></textarea>
           <p class="note" data-n="cmdnote"></p>
         </div>
+        ${extra ? `<p class="note ${missing ? 'err' : ''}" data-n="extra">${extra}</p>` : ''}
         <div class="field cw"><span>Other files</span><span class="inline"><button type="button" class="btn small" data-n="pick-files">Add files…</button><span class="note" data-n="sum">none</span></span></div>
         <div data-n="files" class="jobs-filelist"></div>
         <div class="two"><label class="field"><span>Threads</span><input type="number" data-n="threads" min="1" max="4096" step="1" value="${Math.max(1, pre.threads || 1)}"></label>
@@ -673,6 +686,9 @@
         }
         const nt = N(form, 'notify');
         if (nt && nt.value) req.notify = nt.value;
+        if (missing) return note(form, `Update the jobs server on ${srv.name} to version 1.2 or newer first (extensions/jobs-server: bash install.sh).`, true);
+        if (prep.length && p.kind === 'input') req.prep = prep;
+        if (uses.length) req.uses = uses.filter(u => u !== p.id);
         const badFile = files.find(f => !NAME_RE.test(f.name));
         if (badFile) return note(form, `Rename “${badFile.name}” first: file names can have letters, digits and . _ + - only.`, true);
         sending = true;
@@ -698,7 +714,9 @@
       ], form => {
         form.closest('dialog').classList.add('wide');
         if (pre.text) N(form, 'input').value = pre.text;
+        if (pre.commands) N(form, 'commands').value = pre.commands;
         setProgram(form);
+        renderFiles(form);
         if (!pre.threads) autoThreads(form);
         N(form, 'program').addEventListener('change', () => setProgram(form));
         N(form, 'input').addEventListener('input', () => autoThreads(form));

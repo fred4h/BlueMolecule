@@ -13,6 +13,10 @@ does not stop running jobs either.
     python3 bluemolecule-jobs.py --telegram-setup  connect a Telegram bot of yours for messages about the jobs
     python3 bluemolecule-jobs.py --telegram-test   send a test message to that chat
 
+Jobs can also run a program's helpers first (orca_mm before an ORCA QM/MM input) and use the setup of other programs
+(sander calling ORCA or Gaussian; MCPB.py with Gaussian), with two small helpers of this service in command lines:
+bm-link0 (threads and memory of a Gaussian input) and bm-leap-bonds (bond lines into a tleap input).
+
 Settings: ~/.config/bluemolecule-jobs/config.json (written by install.sh; README.md explains every key). Only the
 Python 3 standard library is used (3.8 or newer); Linux.
 
@@ -48,7 +52,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = '1.1'
+VERSION = '1.2'
 API = 1                      # the version of the HTTP interface (GET /api/info tells clients)
 CONFIG = os.path.expanduser('~/.config/bluemolecule-jobs/config.json')
 NAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._+-]{0,119}$')
@@ -61,13 +65,19 @@ EXE_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$')
 # the built-in programs: one input file (ORCA, Gaussian), or command lines (Amber, GROMACS); config.json can add
 # programs of the second kind (an allowed list of executables: xtb, CP2K, NAMD, Psi4, your own scripts…)
 PROGRAMS = {
-    'orca': {'label': 'ORCA', 'kind': 'input', 'input': ('.inp',), 'exe': 'orca'},
-    'gaussian': {'label': 'Gaussian', 'kind': 'input', 'input': ('.gjf', '.com'), 'exe': 'g16'},
+    'orca': {'label': 'ORCA', 'kind': 'input', 'input': ('.inp',), 'exe': 'orca', 'helpers': ['orca_mm']},
+    'gaussian': {'label': 'Gaussian', 'kind': 'input', 'input': ('.gjf', '.com'), 'exe': 'g16', 'helpers': ['formchk']},
     'amber': {'label': 'Amber', 'kind': 'commands', 'exes': ['pmemd.cuda', 'pmemd.cuda_SPFP', 'pmemd.cuda_DPFP', 'pmemd', 'pmemd.MPI', 'sander',
                                          'sander.MPI', 'sander.quick.cuda', 'cpptraj', 'cpptraj.OMP', 'cpptraj.MPI',
-                                         'cpptraj.cuda', 'tleap', 'parmed', 'pdb4amber', 'ambpdb']},
+                                         'cpptraj.cuda', 'tleap', 'parmed', 'pdb4amber', 'ambpdb', 'antechamber', 'parmchk2',
+                                         'MCPB.py', 'metalpdb2mol2.py']},
     'gromacs': {'label': 'GROMACS', 'kind': 'commands', 'exes': ['gmx', 'gmx_mpi']},
 }
+# helpers of this service that command lines can use (run by this script itself, in the job's folder):
+#   bm-link0 INPUT NPROC MEM       set %NProcShared and %Mem of a Gaussian input (MCPB.py writes inputs of its own)
+#   bm-leap-bonds TLEAP_IN BONDS   add "bond mol.N.ATOM mol.M.ATOM" lines after a tleap input's loadpdb line
+INTERNAL = ('bm-link0', 'bm-leap-bonds')
+FEATURES = ['prep', 'uses'] + list(INTERNAL)
 DEFAULTS = {
     'name': '',              # shown in the Jobs window; '' is the host name
     'listen': '127.0.0.1:8790',
@@ -129,6 +139,7 @@ def program_specs(conf):
         sp = dict(spec)
         if spec['kind'] == 'input':
             sp['exe'] = pc.get('exe') or spec['exe']
+            sp['helpers'] = [h for h in (pc.get('helpers') or spec.get('helpers') or []) if isinstance(h, str) and EXE_RE.match(h)]
         else:
             sp['exes'] = [e for e in (pc.get('exes') or spec['exes']) if EXE_RE.match(e)]
         specs[pid_] = sp
@@ -322,7 +333,7 @@ class Service:
             if not pc:
                 out[pid_] = dict(base, ready=False, problem='not set up in config.json')
                 continue
-            exes = [spec['exe']] if spec['kind'] == 'input' else spec['exes']
+            exes = [spec['exe']] + spec.get('helpers', []) if spec['kind'] == 'input' else spec['exes']
             probe = '\n'.join(pc.get('setup', [])) + '\nfor e in ' + ' '.join(shlex.quote(e) for e in exes) + \
                     '; do p=$(command -v "$e") && echo "$e=$p"; done'
             try:
@@ -331,11 +342,13 @@ class Service:
             except (OSError, subprocess.TimeoutExpired) as e:
                 found, r = {}, None
                 log('program check', pid_, e)
-            ok = bool(found)
+            ok = spec['exe'] in found if spec['kind'] == 'input' else bool(found)
             out[pid_] = dict(base, ready=ok, found=found,
                              problem='' if ok else 'not found after its setup lines (%s)' % ', '.join(exes[:3]))
             if spec['kind'] == 'commands':
                 out[pid_]['executables'] = [e for e in exes if e in found]
+            else:
+                out[pid_]['helpers'] = [h for h in spec.get('helpers', []) if h in found]
         with self.lock:
             self.ready, self.ready_at = out, time.time()
         return out
@@ -389,6 +402,24 @@ class Service:
         if notify:
             job['notify'] = notify
         spec, inp = self.specs[prog], req.get('input')
+        uses = req.get('uses') or []
+        if not isinstance(uses, list) or not all(isinstance(u, str) for u in uses) or len(uses) > 4:
+            raise ApiError(400, 'uses must be a list of up to 4 program names.')
+        for u in dict.fromkeys(uses):
+            if u == prog or u not in self.specs:
+                raise ApiError(400, 'Unknown program "%s" in uses: this service runs %s.' % (u, ', '.join(self.specs)))
+            if not self.programs().get(u, {}).get('ready'):
+                raise ApiError(400, '%s is not ready on this machine: %s.' % (self.specs[u]['label'], self.programs()[u]['problem']))
+        if uses:
+            job['uses'] = list(dict.fromkeys(uses))
+        prep = req.get('prep') or []
+        if prep:
+            if spec['kind'] != 'input':
+                raise ApiError(400, 'prep lines come before an input file; a job of command lines lists them all as commands.')
+            helpers = self.programs().get(prog, {}).get('helpers') or []
+            if not helpers:
+                raise ApiError(400, '%s has no helper programs here (%s): see "helpers" in config.json.' % (spec['label'], ', '.join(spec.get('helpers', [])) or 'none'))
+            job['prep'] = self.parse_commands(prog, prep, allowed=helpers, limit=5, internal=False)
         if spec['kind'] == 'input':
             if not isinstance(inp, dict) or not isinstance(inp.get('text'), str):
                 raise ApiError(400, '%s needs an input file.' % spec['label'])
@@ -400,7 +431,7 @@ class Service:
             if job['output'] in files or iname in files:
                 raise ApiError(400, 'An extra file has the name of the input or the output.')
         else:
-            job['commands'] = self.parse_commands(prog, req.get('commands'))
+            job['commands'] = self.parse_commands(prog, req.get('commands'), uses=job.get('uses', []))
             job['output'] = self.output_of(prog, job['commands'])
         d = self.jdir(job)
         os.makedirs(d)
@@ -417,15 +448,32 @@ class Service:
         self.kick()
         return job
 
-    def parse_commands(self, prog, lines):
+    def allowed_exes(self, prog, uses=()):
+        """Executables a job of `prog` may run: its own, and those (with helpers) of the programs it uses."""
+        progs = self.programs()
+
+        def of(p):
+            r, sp = progs.get(p, {}), self.specs[p]
+            if sp['kind'] == 'input':
+                return [e for e in [sp['exe']] + sp.get('helpers', []) if e in r.get('found', {})]
+            return r.get('executables') or sp['exes']
+        out = list(of(prog))
+        for u in uses:
+            out += [e for e in of(u) if e not in out]
+        return out
+
+    def parse_commands(self, prog, lines, uses=(), allowed=None, limit=50, internal=True):
         """Command lines of Amber or GROMACS: each starts with one of the program's executables (optionally after
         `mpirun -np N`), run in the job's folder without a shell. Shell syntax, '..' and paths in the executable
-        are refused: one job cannot run other programs or reach into other jobs by mistake."""
+        are refused: one job cannot run other programs or reach into other jobs by mistake. Programs in `uses`
+        add their executables; this service's helpers (bm-link0, bm-leap-bonds) are allowed too."""
         if isinstance(lines, str):
             lines = lines.splitlines()
+        if not isinstance(lines, list) or not all(isinstance(x, str) for x in lines):
+            raise ApiError(400, 'Command lines must be text.')
         cmds = []
-        label = self.specs[prog]['label']
-        allowed = self.programs().get(prog, {}).get('executables') or self.specs[prog]['exes']
+        label = self.specs[prog]['label'] + ''.join(' + ' + self.specs[u]['label'] for u in uses)
+        allowed = list(allowed if allowed is not None else self.allowed_exes(prog, uses)) + (list(INTERNAL) if internal else [])
         for raw in lines or []:
             raw = raw.strip()
             if not raw or raw.startswith('#'):
@@ -441,14 +489,20 @@ class Service:
                 raise ApiError(400, 'Command "%s": write mpirun as "mpirun -np N program …".' % raw)
             exe = argv[exe_at] if exe_at < len(argv) else ''
             if exe not in allowed:
-                raise ApiError(400, 'Command "%s": %s runs %s here, not "%s".' % (raw, label, ', '.join(allowed), exe))
+                raise ApiError(400, 'Command "%s": %s runs %s here, not "%s".' % (raw, label, ', '.join(e for e in allowed if e not in INTERNAL), exe))
             if any('..' in a for a in argv):
                 raise ApiError(400, 'Command "%s": ".." is not allowed.' % raw)
+            if exe == 'bm-link0' and not (len(argv) == 4 and NAME_RE.match(argv[1]) and re.match(r'^\d{1,4}$', argv[2]) and re.match(r'^\d+(MB|GB|MW|GW)$', argv[3], re.I)):
+                raise ApiError(400, 'Command "%s": write bm-link0 INPUT NPROC MEM (e.g. bm-link0 site.com 8 16GB).' % raw)
+            if exe == 'bm-leap-bonds' and not (len(argv) == 3 and NAME_RE.match(argv[1]) and NAME_RE.match(argv[2])):
+                raise ApiError(400, 'Command "%s": write bm-leap-bonds TLEAP_INPUT BONDS_FILE.' % raw)
+            if exe in INTERNAL and exe_at:
+                raise ApiError(400, 'Command "%s": %s does not run under mpirun.' % (raw, exe))
             cmds.append(argv)
         if not cmds:
             raise ApiError(400, '%s needs at least one command line.' % label)
-        if len(cmds) > 50:
-            raise ApiError(400, 'At most 50 command lines.')
+        if len(cmds) > limit:
+            raise ApiError(400, 'At most %d command lines.' % limit)
         return cmds
 
     def output_of(self, prog, cmds):
@@ -555,9 +609,14 @@ class Service:
         pc = self.conf['programs'].get(job['program'], {})
         q = shlex.quote
         L = ['#!/bin/bash', '# BlueMolecule job %s: %s' % (job['id'], one_line(job['name'])), 'cd "$(dirname "$0")" || exit 90']
-        for s in pc.get('setup', []):
+        setup = list(pc.get('setup', []))
+        for u in job.get('uses', []):   # the setup lines of the programs this job also runs
+            setup += [x for x in self.conf['programs'].get(u, {}).get('setup', []) if x not in setup]
+        for s in setup:
             L.append('%s >> job.log 2>&1' % s)
         L.append('export OMP_NUM_THREADS=%d' % job['threads'])
+        if 'gaussian' in job.get('uses', []):
+            L.append('export GAUSS_SCRDIR="$PWD"')
         gpu = str(job.get('gpu_index', '')) if job['gpu'] else "''"
         L.append('export CUDA_VISIBLE_DEVICES=%s HIP_VISIBLE_DEVICES=%s' % (gpu, gpu))
         stamp = 'echo "== $(date "+%Y-%m-%d %H:%M:%S") {}" >> job.log'
@@ -565,17 +624,28 @@ class Service:
             exe = self.specs[job['program']]['exe']
             if job['program'] == 'gaussian':
                 L.append('export GAUSS_SCRDIR="$PWD"')
+                for argv in job.get('prep', []):
+                    line = ' '.join(q(a) for a in argv)
+                    L.append(stamp.format(line.replace('"', "'")))
+                    L.append('%s >> job.log 2>&1 || exit $?' % line)
                 L.append(stamp.format(q(exe) + ' < ' + job['input']))
                 L.append('%s < %s > %s 2>> job.log || exit $?' % (q(exe), q(job['input']), q(job['output'])))
             else:  # ORCA is started with its full path (its parallel runs need it)
+                for argv in job.get('prep', []):   # its helpers first (orca_mm -convff …)
+                    line = ' '.join(q(a) for a in argv)
+                    L.append(stamp.format(line.replace('"', "'")))
+                    L.append('%s >> job.log 2>&1 || exit $?' % line)
                 L.append('exe=$(command -v %s) || { echo "%s not found" >> job.log; exit 127; }' % (q(exe), exe))
                 L.append(stamp.format(exe + ' ' + job['input']))
                 L.append('"$exe" %s > %s 2>> job.log || exit $?' % (q(job['input']), q(job['output'])))
         else:
             n = len(job['commands'])
+            me = '%s %s' % (q(sys.executable), q(os.path.abspath(__file__)))
             for k, argv in enumerate(job['commands']):
                 line = ' '.join(q(a) for a in argv)
                 L.append(stamp.format('step %d/%d: %s' % (k + 1, n, line.replace('"', "'"))))
+                if argv[0] in INTERNAL:   # this service's own helpers
+                    line = '%s --%s %s' % (me, argv[0][3:], ' '.join(q(a) for a in argv[1:]))
                 L.append('%s >> job.log 2>&1 || exit $?' % line)
         L.append('exit 0')
         return '\n'.join(L) + '\n'
@@ -675,7 +745,7 @@ class Service:
         except (OSError, subprocess.TimeoutExpired):
             pass
         du = shutil.disk_usage(self.conf['jobs_dir'])
-        return {'service': 'bluemolecule-jobs', 'version': VERSION, 'api': API, 'name': self.conf['name'], 'host': os.uname().nodename,
+        return {'service': 'bluemolecule-jobs', 'version': VERSION, 'api': API, 'features': FEATURES, 'name': self.conf['name'], 'host': os.uname().nodename,
                 'programs': self.programs(), 'cpu_slots': self.conf['cpu_slots'], 'gpus': self.conf['gpus'],
                 'gpu': gpu, 'jobs_dir': self.conf['jobs_dir'], 'disk_free': du.free, 'time': time.time(),
                 'telegram': self.tg.status()}
@@ -1223,13 +1293,63 @@ def serve(conf):
         log('stopped (running jobs go on)')
 
 
+def link0(name, nproc, mem):
+    """bm-link0: set %NProcShared and %Mem of a Gaussian input in the job's folder (the current directory)."""
+    if not NAME_RE.match(name) or not os.path.isfile(name):
+        print('bm-link0: there is no input "%s" in the job folder' % name, file=sys.stderr)
+        return 2
+    if not re.match(r'^\d{1,4}$', nproc) or not re.match(r'^\d+(MB|GB|MW|GW)$', mem, re.I):
+        print('bm-link0: write bm-link0 INPUT NPROC MEM (e.g. 8 16GB)', file=sys.stderr)
+        return 2
+    with open(name) as f:
+        lines = f.read().splitlines()
+    keep = [ln for ln in lines if not re.match(r'^\s*%(nproc\w*|cpu|mem)\s*=', ln, re.I)]
+    with open(name, 'w') as f:
+        f.write('\n'.join(['%%NProcShared=%d' % int(nproc), '%%Mem=%s' % mem] + keep) + '\n')
+    print('bm-link0: %s runs with %d threads and %s' % (name, int(nproc), mem))
+    return 0
+
+
+def leap_bonds(tleap_in, bonds):
+    """bm-leap-bonds: add bond lines (disulfides…) to a tleap input, after its "x = loadpdb" line; "mol." in them
+    becomes the input's own variable name."""
+    for n in (tleap_in, bonds):
+        if not NAME_RE.match(n) or not os.path.isfile(n):
+            print('bm-leap-bonds: there is no file "%s" in the job folder' % n, file=sys.stderr)
+            return 2
+    with open(bonds) as f:
+        add = [ln.strip() for ln in f if ln.strip()]
+    if not add or not all(re.match(r'^bond\s+mol\.\d+\.[A-Za-z0-9\'*]+\s+mol\.\d+\.[A-Za-z0-9\'*]+$', ln) for ln in add):
+        print('bm-leap-bonds: %s should hold lines like "bond mol.12.SG mol.45.SG"' % bonds, file=sys.stderr)
+        return 2
+    with open(tleap_in) as f:
+        lines = f.read().splitlines()
+    k = next((i for i, ln in enumerate(lines) if re.match(r'^\s*\w+\s*=\s*loadpdb\b', ln, re.I)), None)
+    if k is None:
+        print('bm-leap-bonds: %s has no "x = loadpdb file" line' % tleap_in, file=sys.stderr)
+        return 2
+    var = re.match(r'^\s*(\w+)', lines[k]).group(1)
+    add = [ln.replace('mol.', var + '.') for ln in add]
+    lines[k + 1:k + 1] = add
+    with open(tleap_in, 'w') as f:
+        f.write('\n'.join(lines) + '\n')
+    print('bm-leap-bonds: %d line%s added to %s: %s' % (len(add), '' if len(add) == 1 else 's', tleap_in, '; '.join(add)))
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description='BlueMolecule Jobs server: runs calculations on this machine for BlueMolecule.')
     ap.add_argument('--config', default=CONFIG, help='settings file (default %(default)s)')
     ap.add_argument('--check', action='store_true', help='show the settings and the programs found, then stop')
     ap.add_argument('--telegram-setup', action='store_true', help='connect a Telegram bot of yours (asks for its token)')
     ap.add_argument('--telegram-test', action='store_true', help='send a test message to the Telegram chat')
+    ap.add_argument('--link0', nargs=3, metavar=('INPUT', 'NPROC', 'MEM'), help=argparse.SUPPRESS)          # bm-link0, in jobs
+    ap.add_argument('--leap-bonds', nargs=2, metavar=('TLEAP_IN', 'BONDS'), help=argparse.SUPPRESS)        # bm-leap-bonds, in jobs
     a = ap.parse_args(argv)
+    if a.link0:
+        return link0(*a.link0)
+    if a.leap_bonds:
+        return leap_bonds(*a.leap_bonds)
     if a.telegram_setup:
         return telegram_setup(a.config)
     conf = load_config(a.config)

@@ -44,7 +44,7 @@
       crys: { n: [2, 2, 2], hkl: [1, 0, 0], layers: 4, vacuum: 15, shift: 0, margin: 10, scale: true }
     }
   };
-  let R = null, plot = null, ui = null, jobs = null;
+  let R = null, plot = null, ui = null, jobs = null, mdTools = null;
 
   // ---------------- preferences ----------------
   function loadPrefs() {
@@ -3762,6 +3762,8 @@
         case 'plot-csv': plotCSV(); break;
         case 'plot-send': sendPlot(); break;
         case 'send-draft': sendStructure(); break;
+        case 'qmmm-input': if (needDoc() && mdTools) mdTools.qmmm(); break;
+        case 'metal-site': if (needDoc() && mdTools) mdTools.metalSite(); break;
         case 'plot-zoom-in': plot.zoomIn(); break;
         case 'plot-zoom-out': plot.zoomOut(); break;
         case 'plot-zoom-fit': plot.fit(); break;
@@ -4049,6 +4051,9 @@
       renderPanel, updateMeasure, savePrefs, editSet, editElement, copyText
     });
     jobs = BM.jobsUI ? BM.jobsUI.create({ state, esc, toast, status, dialog, copyText, saveFile, openFiles, openData, replaceData, activate }) : null;
+    // QM/MM inputs and metal-site parameters (src/qmmm-build.js, src/metal-site.js, src/md-tools-ui.js)
+    mdTools = BM.mdToolsUI ? BM.mdToolsUI.create({ state, esc, toast, status, dialog, saveFile, jobs: () => jobs, curFrame, repCtx, REPS, version: VERSION,
+      select: (d, list) => { d.selection = list.slice(); if (state.active === d) { R.setSelection(d.selection); updateMeasure(); } status(list.length + ' atoms selected'); } }) : null;
     syncToolbar();
     bindEvents();
     renderExamples();

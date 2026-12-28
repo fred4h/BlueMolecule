@@ -174,7 +174,6 @@
     if (AMINO.has(nm)) return 'amino';
     return 'other';
   }
-  const dist = (x, i, j) => Math.hypot(x[3 * i] - x[3 * j], x[3 * i + 1] - x[3 * j + 1], x[3 * i + 2] - x[3 * j + 2]);
   function angleDeg(x, i, j, k) {
     const ax = x[3 * i] - x[3 * j], ay = x[3 * i + 1] - x[3 * j + 1], az = x[3 * i + 2] - x[3 * j + 2];
     const bx = x[3 * k] - x[3 * j], by = x[3 * k + 1] - x[3 * j + 1], bz = x[3 * k + 2] - x[3 * j + 2];
@@ -356,7 +355,7 @@
     }
     const idx = new Int32Array(n).fill(-1);
     let nk = 0; for (let i = 0; i < n; i++) if (keep[i]) idx[i] = nk++;
-    const gt = gaussTypes(top, keep), nb = neighbours(top);
+    const gt = gaussTypes(top, keep);
     const linkOf = new Map(); for (const c of reg.cuts) linkOf.set(c.m, c.q);
     // connectivity (rigid-water H-H "bonds" left out)
     const conn = Array.from({ length: n }, () => []);
