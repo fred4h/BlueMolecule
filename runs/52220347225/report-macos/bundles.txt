@@ -1,5 +1,5 @@
 ## files
--rw-r--r--@ 1 runner  staff  5036148 Nov 24 20:14 desktop/src-tauri/target/release/bundle/dmg/BlueMolecule_2.5.0_aarch64.dmg
+-rw-r--r--@ 1 runner  staff  5101392 Dec 28 04:02 desktop/src-tauri/target/release/bundle/dmg/BlueMolecule_2.7.0_aarch64.dmg
 ## desktop/src-tauri/target/release/bundle/macos/BlueMolecule.app/Contents/Info.plist
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -20,9 +20,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.5.0</string>
+	<string>2.7.0</string>
 	<key>CFBundleVersion</key>
-	<string>2.5.0</string>
+	<string>2.7.0</string>
 	<key>CSResourcesFileMapped</key>
 	<true/>
 	<key>LSApplicationCategoryType</key>
@@ -204,6 +204,18 @@
 			<key>LSHandlerRank</key>
 			<string>Alternate</string>
 		</dict>
+		<dict>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>bmollink</string>
+			</array>
+			<key>CFBundleTypeName</key>
+			<string>BlueMolecule link</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+		</dict>
 	</array>
 	<key>CFBundleIconFile</key>
 	<string>icon.icns</string>
@@ -215,14 +227,14 @@
 	<string>Copyright (c) 2026 Frederico Henrique Do. C. R. Ferreira. MIT License.</string>
 </dict>
 </plist>total 12424
-drwxr-xr-x   11 runner  staff      352 Nov 24 20:14 .
-drwxr-xr-x    5 runner  staff      160 Nov 24 20:12 ..
--rw-r--r--    1 runner  staff        0 Nov 24 20:12 .cargo-artifact-lock
--rw-r--r--    1 runner  staff        0 Nov 24 20:12 .cargo-build-lock
--rw-r--r--    1 runner  staff        0 Nov 24 20:12 .cargo-lock
--rwxr-xr-x    1 runner  staff  5823984 Nov 24 20:14 bluemolecule
--rw-r--r--    1 runner  staff     1031 Nov 24 20:14 bluemolecule.d
-drwxr-xr-x  299 runner  staff     9568 Nov 24 20:12 build
-drwxr-xr-x    5 runner  staff      160 Nov 24 20:14 bundle
-drwxr-xr-x    2 runner  staff       64 Nov 24 20:12 examples
-drwxr-xr-x    2 runner  staff       64 Nov 24 20:12 incremental
+drwxr-xr-x   11 runner  staff      352 Dec 28 04:02 .
+drwxr-xr-x    5 runner  staff      160 Dec 28 04:01 ..
+-rw-r--r--    1 runner  staff        0 Dec 28 04:01 .cargo-artifact-lock
+-rw-r--r--    1 runner  staff        0 Dec 28 04:01 .cargo-build-lock
+-rw-r--r--    1 runner  staff        0 Dec 28 04:01 .cargo-lock
+-rwxr-xr-x    1 runner  staff  5890528 Dec 28 04:02 bluemolecule
+-rw-r--r--    1 runner  staff     1110 Dec 28 04:02 bluemolecule.d
+drwxr-xr-x  299 runner  staff     9568 Dec 28 04:01 build
+drwxr-xr-x    5 runner  staff      160 Dec 28 04:02 bundle
+drwxr-xr-x    2 runner  staff       64 Dec 28 04:01 examples
+drwxr-xr-x    2 runner  staff       64 Dec 28 04:01 incremental
