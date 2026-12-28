@@ -22,7 +22,9 @@
 10. [Jobs](jobs.md): calculations on your own servers (with the [jobs server](../extensions/jobs-server/README.md)):
     sending jobs, following them live, their files.
 11. [The Blue link](blue-link.md): plots to BlueMolPlot, structures to BlueMolDraft and back.
-12. [Troubleshooting](troubleshooting.md).
+12. [QM/MM inputs](qmmm-inputs.md): Gaussian ONIOM, ORCA QM/MM and sander QM/MM from an Amber topology.
+13. [Metal sites](metal-sites.md): bonded metal parameters with MCPB.py, from the structure to tleap's topology.
+14. [Troubleshooting](troubleshooting.md).
 
 **About the project**
 

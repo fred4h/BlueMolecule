@@ -191,7 +191,8 @@ gmx mdrun -deffnm md
 
 - Each line must start with one of the program's executables, or with `mpirun -np N` and then one.
   - Amber: `pmemd`, `pmemd.cuda` (also `_SPFP` and `_DPFP`), `pmemd.MPI`, `sander`, `sander.MPI`, `cpptraj` (also
-    `.OMP`, `.MPI` and `.cuda`), `tleap`, `parmed`, `pdb4amber`, `ambpdb`.
+    `.OMP`, `.MPI` and `.cuda`), `tleap`, `parmed`, `pdb4amber`, `ambpdb`, `antechamber`, `parmchk2`, `MCPB.py`,
+    `metalpdb2mol2.py`.
   - GROMACS: `gmx` and `gmx_mpi`.
   - To change either list, set `"exes"`.
 - Shell syntax (`; | & > < $` and backquotes) and `..` are refused. A line is a command, not a script, so a job cannot
@@ -199,6 +200,33 @@ gmx mdrun -deffnm md
 - The commands' output goes to `job.log`.
 - The Jobs window follows Amber's `-o` file, GROMACS's log (`-g`, or `-deffnm` name + `.log`), or the file named by
   `"output"` for a program you added.
+
+**Helpers before an input (1.2).** An ORCA or Gaussian job can run that program's helpers first, in the job
+folder.
+
+- ORCA's helper is `orca_mm`: a QM/MM job converts the Amber topology to ORCA's force-field file before ORCA starts,
+  with `orca_mm -convff -AMBER name.prmtop`.
+- Gaussian's helper is `formchk`.
+- The helpers are looked for after the program's setup lines. To change the list, set `"helpers"` beside `"exe"`.
+
+**Programs used by a job (1.2).** A job can also use other programs set up here.
+
+- Examples:
+  - sander running ORCA or Gaussian as its QM program;
+  - MCPB.py running Gaussian on its models.
+- Such a job runs the setup lines of each of those programs after its own. It may then run their executables and
+  helpers too, such as `g16` and `formchk` in an Amber job that uses Gaussian.
+- When Gaussian is used, its scratch files go to the job folder.
+- BlueMolecule sends this for its QM/MM and metal-site jobs. In the HTTP interface it is `"uses": ["gaussian"]`.
+
+**This service's own helpers (1.2)** can start a command line in any job of command lines:
+
+- `bm-link0 INPUT NPROC MEM` sets `%NProcShared` and `%Mem` of a Gaussian input in the job folder, for inputs that
+  another program wrote (MCPB.py writes its own).
+- `bm-leap-bonds TLEAP_INPUT BONDS_FILE` adds lines like `bond mol.12.SG mol.45.SG` (disulfides) after the
+  `x = loadpdb …` line of a tleap input, using that input's own variable name.
+
+Both edit only the named files in the job folder. A job fails if they fail.
 
 **Adding a program**: give it a short id (lower case), a `label`, the `exes` it may run and its `setup` lines.
 BlueMolecule then offers it in **New job…**. CP2K, NAMD, Psi4, xtb, CREST or your own scripts all work this way. Put
@@ -317,9 +345,9 @@ contents.
 
 | Request | What it does |
 |---|---|
-| `GET /api/info` | Server name, version, `api` (the interface version, 1), programs and whether each is ready, CPU slots, GPUs and their use, free disk space |
+| `GET /api/info` | Server name, version, `api` (the interface version, 1), `features` (from 1.2: `prep`, `uses`, `bm-link0`, `bm-leap-bonds`), programs and whether each is ready (with the helpers found), CPU slots, GPUs and their use, free disk space |
 | `GET /api/jobs` | All jobs, newest first, with state and progress |
-| `POST /api/jobs` | A new job: `{"program", "name", "threads", "gpu", "input": {"name", "text"}}` (ORCA, Gaussian) or `"commands": [lines]`, plus `"files": [names]` to send and `"notify"` (its Telegram level). With files, it waits until `start` |
+| `POST /api/jobs` | A new job: `{"program", "name", "threads", "gpu", "input": {"name", "text"}}` (ORCA, Gaussian) or `"commands": [lines]`, plus `"files": [names]` to send, `"notify"` (its Telegram level), `"prep": [lines]` (the program's helpers before an input) and `"uses": [program ids]` (other programs' setup and executables). With files, it waits until `start` |
 | `PUT /api/jobs/<id>/files/<name>?offset=N` | A piece of a file (raw body, at most 64 MB), appended at `offset`. Answers the size so far |
 | `POST /api/jobs/<id>/start` | Queues a job whose files have all arrived |
 | `GET /api/jobs/<id>` | One job, with its list of files |
@@ -358,5 +386,10 @@ The tests are in the BlueMolecule repository:
 - `tests/test_jobs_agent.py` runs this service with stand-in programs;
 - `tests/browser_jobs_test.js` drives the Jobs window against it.
 
-MIT License, like the rest of [BlueMolecule](../../README.md). Version 1.1 (interface 1): Telegram messages, with
-BlueMolecule 2.8.0. Version 1.0 came with BlueMolecule 2.7.0.
+MIT License, like the rest of [BlueMolecule](../../README.md). Version 1.2 (interface 1), with BlueMolecule 2.8.0:
+- Telegram messages;
+- helpers before an input (`orca_mm`);
+- programs used by a job (sander with ORCA or Gaussian, MCPB.py with Gaussian);
+- `bm-link0` and `bm-leap-bonds`.
+
+Version 1.0 came with BlueMolecule 2.7.0.

@@ -46,6 +46,17 @@
   - Hydrogen and bond-order handling, a clean-up force field, point-group detection and symmetrization, and a coordinate editor.
   - A conformer search (rotatable bonds turned, relaxed with the clean-up force field, kept when distinct), and crystal tools: supercells, surface slabs from Miller indices, cell edits and boxes around molecules.
 - **Jobs on your own servers.** Send ORCA and Gaussian inputs (straight from the calculation dialog), Amber and GROMACS command lines with their files, or any program you add, to a computer of yours: a workstation, a group server, a GPU box. They are reached over Tailscale, an SSH tunnel or HTTPS, and run with the small [jobs server](extensions/jobs-server/README.md) installed there. The window shows each job's progress and its log, follows an output live as new steps are written, and opens or saves any file of a job. Jobs keep running while your laptop is off; when it is back, BlueMolecule tells you which ended. [Jobs →](docs/jobs.md)
+- **QM/MM and metal sites for Amber systems.**
+  - **QM/MM inputs** from an Amber topology and the frame shown:
+    - Gaussian ONIOM, with every MM parameter written into the input;
+    - ORCA QM/MM, for optimisations and QM/MM molecular dynamics;
+    - sander QM/MM, with DFTB3, PM6, or ORCA or Gaussian at each step.
+
+    Choose the QM atoms with a selection. The boundary bonds, link atoms, charge and active region are worked out and
+    checked. [QM/MM inputs →](docs/qmmm-inputs.md)
+  - **Metal-site parameters with MCPB.py:** finds each metal's ligands and proposes the residue forms MCPB.py needs.
+    It then writes the files and runs MCPB.py, Gaussian and tleap as one job, from the structure to the topology.
+    [Metal sites →](docs/metal-sites.md)
 - **Works with BlueMolPlot and BlueMolDraft.** Any plot goes to [BlueMolPlot](https://github.com/fred4h/BlueMolPlot) with **→ BlueMolPlot**, as a worksheet with its graph. A structure goes to [BlueMolDraft](https://github.com/fred4h/BlueMolDraft) as a 2D drawing, and drawings come back in 3D. [The Blue link →](docs/blue-link.md)
 - **Downloads from PubChem and the PDB.** A molecule from PubChem by name or CID (its 3D conformer), or an entry or its biological assembly from the Protein Data Bank by ID. Off until you allow it.
 - **Exports.** Writes 24 structure, crystal and MD formats and calculation inputs for 10 programs. Other formats go through Open Babel when it is installed. Images are saved as PNG, JPEG, WebP, TIFF or PDF at a print size and resolution, with an sRGB or Display P3 colour profile, up to poster size.
@@ -106,6 +117,8 @@ not available.
 | [File formats](docs/file-formats.md) | Every format that can be opened or saved |
 | [Large files and trajectories](docs/large-files-and-trajectories.md) | Very large outputs, choosing what to load, topology plus trajectory, Amber NetCDF, memory |
 | [Jobs](docs/jobs.md) | Calculations on your own servers: setting one up, sending jobs, following them live, files |
+| [QM/MM inputs](docs/qmmm-inputs.md) | Gaussian ONIOM, ORCA QM/MM and sander QM/MM inputs from an Amber topology: the QM region, link atoms, what is written |
+| [Metal sites](docs/metal-sites.md) | Bonded metal parameters with MCPB.py: the residue forms, the files, the steps from Gaussian to tleap |
 | [The Blue link](docs/blue-link.md) | Sending plots to BlueMolPlot and structures to BlueMolDraft, and back; the link file |
 | [Extensions](extensions/README.md) | Companion programs: the [jobs server](extensions/jobs-server/README.md) for the Jobs window |
 | [Troubleshooting](docs/troubleshooting.md) | Window opens in a browser, files that will not open, Wayland, diagnostics |
@@ -115,8 +128,8 @@ not available.
 
 ## Status
 
-BlueMolecule 2.7.0 is the current release (1.4.1 was the first public one). The automated test suite has about
-37,700 checks in 51 suites, 24,500 of them from cutting example outputs as a running job would leave them:
+BlueMolecule 2.8.0 is the current release (1.4.1 was the first public one). The automated test suite has about
+38,000 checks in 55 suites, 24,500 of them from cutting example outputs as a running job would leave them:
 - format readers and writers against example files;
 - chemistry routines;
 - the selection language;

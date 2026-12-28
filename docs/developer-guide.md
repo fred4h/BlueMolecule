@@ -62,6 +62,10 @@ without a browser. `tools/build.py` inlines the scripts and the stylesheet into 
 | `native-bridge.js` | Talks to the host: macOS app, Linux Qt window, launcher or plain browser (`BM.native`) |
 | `build-ui.js` | Build tools and the Build tab |
 | `jobs.js` | The Jobs window: job servers (addresses and tokens in the settings), the jobs list, new jobs with uploads in pieces, logs, files read from the server in slices, outputs followed live, notices of jobs that ended (`BM.jobsUI`) |
+| `blue-link.js` | The Blue link file shared with BlueMolPlot and BlueMolDraft (`BlueLink`; the same file in the three apps) |
+| `qmmm-build.js` | QM/MM inputs: a full Amber prmtop reader, the QM region (cut bonds, link atoms, charge, active atoms), the Gaussian ONIOM, ORCA QM/MM and sander writers, rst7 and .zip (`BM.qmmm`) |
+| `metal-site.js` | MCPB.py helper: metal sites and their ligands, residue forms, the PDB, ion and ligand files, the MCPB.py input and the commands (`BM.metalSite`) |
+| `md-tools-ui.js` | The QM/MM input and metal-site dialogs (`BM.mdToolsUI`) |
 | `app.js` | The application: documents, panels, plots, dialogs, menus, preferences (`BM.app`) |
 
 The readers, writers, chemistry, selection, analysis and normal-mode modules contain no DOM code, so they can be tested in Node.
@@ -310,7 +314,10 @@ Each suite can also be run alone, e.g. `node tests/test_parsers.js`.
 | `browser_ui_test.js` | Interface details: drop-down menus by mouse, drag and keyboard, the calculation-input file names, arrow keys in the lists, right-click deletion, running jobs, the transition-state tools of the Vibrations tab |
 | `browser_tauri_bridge_test.js` | The page side of the desktop program against a stand-in for Tauri: documents from the command line and later launches, reading on demand, the Open and Save dialogs, Open Babel, the clipboard, web links, the updater dialog, the self-test script and its downloads |
 | `browser_15_test.js` | Version 1.5: plot zoom (box, buttons, double-click, selection, every plot type, exports), the energy-components plot, the loading dialog and Load other parts for outputs, XYZ, DCD and NetCDF, NetCDF after a prmtop |
-| `test_jobs_agent.py` | The jobs server (`extensions/jobs-server`) with stand-in programs (shell scripts that write output as ORCA, Gaussian, pmemd and gmx do, a little at a time): the token and CORS, programs found after their setup lines, input and command-line jobs, uploads in pieces, progress, the GPU and CPU lanes, cancel, run again, delete, refused commands and names, a program added in the settings, a job running through a restart of the service and one that ends while it is stopped, HTTPS of its own |
+| `test_jobs_agent.py` | The jobs server (`extensions/jobs-server`) with stand-in programs (shell scripts that write output as ORCA, Gaussian, pmemd and gmx do, a little at a time): the token and CORS, programs found after their setup lines, input and command-line jobs, uploads in pieces, progress, the GPU and CPU lanes, cancel, run again, delete, refused commands and names, a program added in the settings, a job running through a restart of the service and one that ends while it is stopped, HTTPS of its own; Telegram messages and commands against a stand-in Bot API; helpers before an input (`orca_mm`), programs used by a job and the `bm-link0` and `bm-leap-bonds` helpers (an MCPB.py chain to tleap) |
+| `test_qmmm_build.js` | The QM/MM builder on a synthetic Amber system written by `qmmm_synth.js` (no tleap needed): the prmtop reader, QM regions and their warnings, every section of the Gaussian, ORCA and sander inputs, rst7, the .zip (checked with Python's zipfile) |
+| `test_metal_site.js` | The MCPB.py helper: sites, ligands, residue changes, metals split out of their residues, the PDB, the MCPB.py input, the commands and the script |
+| `browser_mdtools_test.js` | Both dialogs in the page, saving .zip files and sending ORCA QM/MM, sander + ORCA and MCPB.py jobs to the jobs server with stand-in programs |
 | `browser_jobs_test.js` | The Jobs window against that server (`test_jobs_agent.py --fixture`): first connection and a wrong token, Run on the server from the calculation dialog, a real ORCA output followed live until it reads like the whole file, log, files saved and opened from the server, an Amber job with a 20 MB upload on the GPU, cancel, delete, notices, names as text, the server stopped and back |
 
 **Fixtures.**
