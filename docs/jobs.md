@@ -53,6 +53,17 @@ its jobs. With several servers, a menu at the top of the Jobs window switches be
 3. Add files the input reads, such as a `.gbw` for `%moinp` or a `.chk`, under **Other files**.
 4. Click **Send**.
 
+**From the QM/MM and metal-site dialogs.** **Export → QM/MM input…** and **Export → Metal site parameters
+(MCPB.py)…** have a **Run on <server>…** button too. The new-job form opens with everything filled in, and a line
+above **Other files** says what else the job does:
+
+- an ORCA QM/MM job runs `orca_mm` first;
+- a sander job uses ORCA's or Gaussian's setup on the server;
+- an MCPB.py job runs Gaussian.
+
+These jobs need version 1.2 of the jobs server; the form says so when the server is older. See
+[QM/MM inputs](qmmm-inputs.md) and [Metal sites](metal-sites.md).
+
 **With New job… (any program).** In the Jobs window, click **New job…** and pick the program.
 - **ORCA and Gaussian** take an input. Paste it, or click **Open file…**. The threads are read from `%pal nprocs`,
   `! PALn`, `%nprocshared` or `%cpu`.
@@ -109,6 +120,11 @@ The buttons of a job:
 - **Cancel** stops a queued or running job.
 - **Again** runs a finished job again, with the same files.
 - **Delete** removes a finished job and its folder from the server. It asks for a second click.
+
+With [Telegram set up on the server](../extensions/jobs-server/README.md#telegram-messages), your phone gets
+messages about the jobs as well, even with BlueMolecule closed. **Telegram** in the new-job form chooses how many for
+that job: failures only, start and end, with progress (every 25 % of an MD run, with the time left), or everything.
+From your chat, `/jobs`, `/status_…` and `/cancel_…` work too.
 
 The **Jobs** button counts the jobs that are queued or running. BlueMolecule checks your servers every minute, and when
 it starts, wakes up or comes back online. When jobs you sent (or saw running) have ended, a notice says so, for example

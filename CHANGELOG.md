@@ -3,6 +3,64 @@
 BlueMolecule is [vibe-coded](docs/vibe-coding.md). Each version below was written by an AI assistant from the
 author's requests and bug reports.
 
+## 2.8.0 (December 2026): QM/MM inputs, metal sites, the Blue link, Telegram
+
+- **QM/MM inputs** (new: **Export → QM/MM input…**) from an Amber topology and the frame shown. See
+  [QM/MM inputs](docs/qmmm-inputs.md).
+  - **Programs:**
+    - **Gaussian ONIOM** (QM:Amber) for optimisations, transition states, frequencies and single points;
+    - **ORCA QM/MM** for optimisations, frequencies, single points and QM/MM molecular dynamics (`%md`);
+    - **sander QM/MM** for MD and minimisation, with DFTB3 or PM6, or with ORCA or Gaussian at every step
+      (`EXTERN`).
+  - **The QM region** comes from a selection (`selected`, `resid 64 120 or resname ZN`…), as whole residues, side
+    chains cut at CA–CB, or the atoms as given. The bonds cut at the boundary get link atoms. The dialog warns about:
+    - cuts through metal bonds, bonds to hydrogens or peptide bonds;
+    - cuts that are not C–C single bonds;
+    - QM atoms whose MM charges do not add up to a whole number;
+    - a charge and multiplicity that do not fit the electron count.
+  - **The active region** is set by a distance, in whole residues.
+  - **Gaussian:** every MM parameter of the topology goes into the input (`AMBER=SoftOnly`): bonds, angles, torsions,
+    impropers, van der Waals from the Lennard-Jones coefficients, and the 1-4 scaling. Types Gaussian would confuse
+    are renamed (`C*`, `2C`, GAFF `ca` next to Amber `CA`). Optional: electronic or mechanical embedding, far water and
+    ions left out, a GenECP basis section.
+  - **ORCA:** `QMAtoms` and `ActiveAtoms`, and a PDB in the topology's order. The job runs `orca_mm -convff -AMBER`
+    first.
+  - **sander:** the `&qmmm` namelist, and the `orc_job.tpl` or `gau_job.tpl` template for ORCA or Gaussian.
+  - **Save .zip** saves every file with a README: the QM atoms by residue, the cut bonds, charge, multiplicity and
+    commands. **Run on <server>…** sends it all as a job.
+- **Metal site parameters with MCPB.py** (new: **Export → Metal site parameters (MCPB.py)…**). See
+  [Metal sites](docs/metal-sites.md).
+  - It finds each metal's ligands within a cutoff and proposes the residue forms MCPB.py needs: HIE or HID by the
+    binding N, CYM, CYX for disulfides, carboxylates.
+  - Metals inside residues (a heme's iron) become residues of their own.
+  - Other residues get AM1-BCC charges and GAFF parameters from antechamber, your own files, or are left out.
+  - It writes the PDB, ion and ligand files and the MCPB.py input. As one job, it runs MCPB.py, Gaussian
+    (`formchk`) and tleap to the topology, with the disulfide bonds added to tleap's input. It also writes
+    `run_mcpb.sh` for running by hand.
+  - For metals beyond Kr (Pt, Ru, Au…), the job stops after step 1 so that the Gaussian inputs can get a basis for
+    the metal.
+- **The Blue link** with [BlueMolPlot](https://github.com/fred4h/BlueMolPlot) and
+  [BlueMolDraft](https://github.com/fred4h/BlueMolDraft). See [the Blue link](docs/blue-link.md).
+  - **→ BlueMolPlot** above any plot sends it as a worksheet with its graph: spectra with their sticks, optimisation
+    and scan energies, IRC profiles…
+  - **Export → Send to BlueMolDraft** sends the structure, or the selected atoms, as a 2D drawing.
+  - Drawings from BlueMolDraft open here in 3D.
+  - The desktop app starts the other app (or hands the link to the copy already open), registers `.bmollink` files,
+    and records where it is installed. In a browser the link is saved, to be opened in the other app.
+- **The jobs server 1.1 and 1.2.**
+  - **Telegram messages** about your jobs, at the level of detail you choose: failures only, start and end, with
+    progress, or everything. A job can have its own level (**New job…** offers it).
+  - **Commands from your chat only:** `/jobs`, `/status` and `/cancel` (with a confirmation).
+  - **Setup:** `--telegram-setup` asks for the bot's token, which stays in its own file and is never logged or shown
+    to the app.
+  - **Helpers before an input:** `orca_mm`.
+  - **Programs used by a job:** sander with ORCA or Gaussian, MCPB.py with Gaussian, with their setup lines.
+  - **Two small helpers:** `bm-link0` (threads and memory of a Gaussian input) and `bm-leap-bonds` (bond lines
+    into a tleap input).
+  - **Amber jobs may also run** `antechamber`, `parmchk2`, `MCPB.py` and `metalpdb2mol2.py`.
+  - Update the server with its two `curl` lines and `bash install.sh`
+    ([README](extensions/jobs-server/README.md#updating-and-uninstalling)).
+
 ## 2.7.0 (December 2026): Jobs on your own servers
 
 - **Jobs** (new, on the toolbar) sends calculations to a computer of yours, such as a workstation, a group server or a

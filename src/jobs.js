@@ -25,6 +25,8 @@
   const TIMING = { list: 4000, log: 3000, live: 10000, poll: 60000 };
   const PILL = { done: 'ok', running: 'run', queued: 'warn', uploading: 'warn', failed: 'bad', interrupted: 'bad', cancelled: '' };
   const STATE_TEXT = { uploading: 'sending', queued: 'queued', running: 'running', done: 'done', failed: 'failed', cancelled: 'cancelled', interrupted: 'interrupted' };
+  /** Telegram detail levels of the jobs server (a job can have its own). */
+  const NOTIFY = { off: 'No messages', quiet: 'Failures only', normal: 'Start and end', verbose: 'With progress', debug: 'Everything' };
   const EXAMPLES = {
     amber: 'pmemd.cuda -O -i md.in -p system.prmtop -c eq.rst7 -o md.out -r md.rst7 -x md.nc',
     gromacs: 'gmx grompp -f md.mdp -c eq.gro -t eq.cpt -p topol.top -o md.tpr\ngmx mdrun -deffnm md'
@@ -307,6 +309,7 @@
           const gpu = info.gpus ? `${info.gpus} GPU${info.gpus > 1 ? 's' : ''}` : 'no GPU';
           let html = `Connected to <b>${esc(info.name || info.host)}</b> (BlueMolecule Jobs ${esc(info.version)}): ${progs}; ${info.cpu_slots} CPU slots, ${gpu}, ${esc(fmtBytes(info.disk_free))} free.`;
           if ((info.api || 0) > API) html += ' <span class="warn">This server is newer than this app: update BlueMolecule.</span>';
+          if (info.telegram && info.telegram.enabled) html += ` Telegram messages: ${esc((NOTIFY[info.telegram.level] || info.telegram.level).toLowerCase())}${info.telegram.commands ? ', with commands' : ''}.`;
           if (/^http:/i.test(v.url) && !loopback(v.url)) html += ' <span class="warn">Plain http: use it only inside Tailscale, a VPN or an SSH tunnel.</span>';
           note(form, html);
           return info;
@@ -582,7 +585,8 @@
     }
 
     // ---------------------------------------------------------------- a new job
-    /** pre: {program, name, inputName, text, threads} (the calculation dialog's input) */
+    /** pre: {program, name, inputName, text, threads} (the calculation dialog's input); the QM/MM and metal-site
+     *  helpers add {commands (text), files: [{name, text | blob}], prep: [command lines before the input], uses: [program ids]} */
     async function newJob(pre) {
       pre = pre || {};
       const srv = current();
@@ -593,6 +597,17 @@
       const start = progs.find(p => p.ready && p.id === pre.program) || progs.find(p => p.ready);
       if (!start) { toast(`No program is ready on ${srv.name}: see the settings of its jobs server (config.json).`, true); return; }
       const files = [];
+      for (const f of pre.files || []) {
+        const blob = f.blob || new Blob([f.text || ''], { type: 'text/plain' });
+        files.push(typeof File === 'function' ? new File([blob], f.name) : Object.assign(blob, { name: f.name }));
+      }
+      const prep = (pre.prep || []).slice(), uses = (pre.uses || []).slice();
+      const feats = info.features || [], missing = (prep.length && feats.indexOf('prep') < 0) || (uses.length && feats.indexOf('uses') < 0) ||
+        String(pre.commands || '').split('\n').some(l => /^\s*bm-/.test(l) && feats.indexOf(l.trim().split(/\s+/)[0]) < 0);
+      const label = id => (info.programs && info.programs[id] && info.programs[id].label) || id;
+      const extra = [prep.length ? `First: <code>${prep.map(esc).join('</code>, <code>')}</code>.` : '',
+        uses.length ? `With the setup of ${uses.map(u => esc(label(u))).join(' and ')} on ${esc(srv.name)} (${uses.map(u => esc(label(u))).join(' and ')} must be ready there).` : '',
+        missing ? `<b>The jobs server on ${esc(srv.name)} is version ${esc(info.version || '?')}: this job needs 1.2 or newer. Update it (extensions/jobs-server: bash install.sh) and try again.</b>` : ''].filter(Boolean).join(' ');
       let threadsSet = !!pre.threads, gpuSet = false, sending = false;
       const body = `<div data-jobs-view="new" class="jobs-new">
         <div class="two"><label class="field"><span>Program</span><select data-n="program">${progs.map(p =>
@@ -606,10 +621,13 @@
           <textarea data-n="commands" class="jobs-cmds" spellcheck="false"></textarea>
           <p class="note" data-n="cmdnote"></p>
         </div>
+        ${extra ? `<p class="note ${missing ? 'err' : ''}" data-n="extra">${extra}</p>` : ''}
         <div class="field cw"><span>Other files</span><span class="inline"><button type="button" class="btn small" data-n="pick-files">Add files…</button><span class="note" data-n="sum">none</span></span></div>
         <div data-n="files" class="jobs-filelist"></div>
         <div class="two"><label class="field"><span>Threads</span><input type="number" data-n="threads" min="1" max="4096" step="1" value="${Math.max(1, pre.threads || 1)}"></label>
           <label class="field"><span>GPU</span><span class="inline"><input type="checkbox" data-n="gpu" ${info.gpus ? '' : 'disabled'}> ${info.gpus ? 'one GPU of the server (GPU jobs take turns)' : 'this server has no GPU set up'}</span></label></div>
+        ${info.telegram && info.telegram.enabled ? `<label class="field"><span>Telegram</span><select data-n="notify" title="Messages about this job in the server's Telegram chat">
+          <option value="">As set on the server: ${esc((NOTIFY[info.telegram.level] || info.telegram.level).toLowerCase())}</option>${Object.keys(NOTIFY).map(k => `<option value="${k}">${NOTIFY[k]}</option>`).join('')}</select></label>` : ''}
         <p class="note" data-n="note">Jobs run on ${esc(srv.name)} in the order they arrive, as CPU threads and GPUs free up; they go on while this app is closed.</p>
         <input type="file" data-n="file-input" class="hidden"><input type="file" data-n="files-input" multiple class="hidden">
       </div>`;
@@ -666,6 +684,11 @@
           if (bad) return note(form, `“${bad}”: shell syntax (; & | \` $ < > \\) is not used here; write one command per line, without redirections.`, true);
           req.commands = lines;
         }
+        const nt = N(form, 'notify');
+        if (nt && nt.value) req.notify = nt.value;
+        if (missing) return note(form, `Update the jobs server on ${srv.name} to version 1.2 or newer first (extensions/jobs-server: bash install.sh).`, true);
+        if (prep.length && p.kind === 'input') req.prep = prep;
+        if (uses.length) req.uses = uses.filter(u => u !== p.id);
         const badFile = files.find(f => !NAME_RE.test(f.name));
         if (badFile) return note(form, `Rename “${badFile.name}” first: file names can have letters, digits and . _ + - only.`, true);
         sending = true;
@@ -691,7 +714,9 @@
       ], form => {
         form.closest('dialog').classList.add('wide');
         if (pre.text) N(form, 'input').value = pre.text;
+        if (pre.commands) N(form, 'commands').value = pre.commands;
         setProgram(form);
+        renderFiles(form);
         if (!pre.threads) autoThreads(form);
         N(form, 'program').addEventListener('change', () => setProgram(form));
         N(form, 'input').addEventListener('input', () => autoThreads(form));

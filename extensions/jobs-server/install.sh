@@ -203,3 +203,5 @@ echo " • HTTPS of its own (tls_cert, tls_key in config.json) or behind your re
 echo
 echo "The token for the app is in $CONF_DIR/token (show it with: cat $CONF_DIR/token)."
 echo "Keep it private: whoever has it can run the configured programs as you on this machine."
+echo
+echo "Messages about your jobs in Telegram (optional):  $PY $APP_DIR/bluemolecule-jobs.py --telegram-setup"

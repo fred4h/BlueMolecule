@@ -6,7 +6,7 @@ been checked, what has not, and what the program does not do yet.
 
 ## What has been checked
 
-- **About 37,700 automated checks in 51 test suites** (24,500 of them cut example outputs as a running job would
+- **About 38,000 automated checks in 55 test suites** (24,500 of them cut example outputs as a running job would
   leave them), all passing for this release
   ([how to run them](developer-guide.md#tests)). They cover:
   - every reader and writer, including format detection and the units and conventions of each program;
@@ -100,6 +100,17 @@ been checked, what has not, and what the program does not do yet.
   pmemd and gmx do, and the server on one Linux machine. That covers sending, uploads in pieces, the queue, cancel,
   restarts, live following with a real ORCA output, and HTTPS of its own. It has not yet run real ORCA, Gaussian,
   Amber or GROMACS jobs, and has not been used over Tailscale or from the desktop app on macOS and Windows.
+- **Telegram messages (jobs server 1.1)** were tested against a stand-in Bot API, not with a real bot.
+- **QM/MM inputs and MCPB.py (2.8.0)** were checked on synthetic Amber topologies and structures written in the
+  tests, and as jobs with stand-in ORCA, Gaussian, sander, MCPB.py, antechamber and tleap. Not yet tried:
+  - real Gaussian, ORCA or sander runs of these inputs;
+  - a topology made by tleap for a real protein;
+  - MCPB.py itself.
+
+  Check the first steps of each run ([QM/MM inputs](qmmm-inputs.md#what-to-check),
+  [Metal sites](metal-sites.md#what-to-check)).
+- **The Blue link (2.8.0)** was tested with link files and in the browser. It has not yet been tried between
+  installed desktop apps.
 
 ## Known limitations
 
@@ -128,6 +139,8 @@ been checked, what has not, and what the program does not do yet.
 | Conformer search | Ring conformations are not explored, and the energies come from the generic clean-up force field, so the ranking is rough. Up to 300 atoms |
 | Crystal tools | Supercells repeat the cell along a, b and c (no other supercell matrices in the interface). Slabs are cut from the lattice of the cell as given: a conventional cell gives the surface cell of its lattice, which may be larger than the primitive one. The termination is chosen by a shift, not from a list of distinct terminations |
 | Jobs | The jobs server runs jobs on its own machine, in its own queue; it does not submit to Slurm, PBS or LSF. Progress is read for ORCA, Gaussian, Amber and GROMACS only. Outputs are followed live up to 48 MB, and files are saved through the app up to 1 GB (larger ones with scp or rsync). Plain `http://` addresses other than 127.0.0.1 may be blocked by the desktop app; use HTTPS. A reboot of the server stops running jobs (they show as interrupted) |
+| QM/MM inputs | From Amber topologies only (prmtop; not CHARMM PSF or GROMACS). For Gaussian: torsions of periodicity 1–4, one 1-4 scaling for the whole system, Lennard-Jones by the combination rule (no NBFIX, no 12-6-4), no CMAP, no extra points. ORCA's force field comes from `orca_mm`, sander places its own link atoms. The QM region is chosen by selection; there is no automatic QM region |
+| Metal sites | MCPB.py's bonded model only (not nonbonded or cationic dummy models); one charge per element in a run; metals beyond Kr need the Gaussian inputs edited after step 1 (6-31G* has no basis for them) |
 | Browser-only use | The single HTML file has no Open Babel and is limited by the browser's memory |
 | Language | The interface and documentation are in English only |
 

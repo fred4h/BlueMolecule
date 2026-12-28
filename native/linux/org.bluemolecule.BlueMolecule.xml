@@ -78,4 +78,9 @@
     <glob pattern="*.xsf"/>
     <glob pattern="*.axsf"/>
   </mime-type>
+  <mime-type type="application/x-bluemolecule-link">
+    <comment>Blue link for BlueMolecule (sent by BlueMolPlot or BlueMolDraft)</comment>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.bmollink"/>
+  </mime-type>
 </mime-info>
