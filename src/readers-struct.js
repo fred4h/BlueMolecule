@@ -1396,6 +1396,8 @@
     if (title) ds.title = title;
     ds.meta.topologyOnly = true;
     ds.meta.natoms = n;
+    // the text itself, for the QM/MM inputs (src/qmmm-build.js): not enumerable, so no copy or export carries it
+    if (typeof text === 'string') Object.defineProperty(ds, 'prmtopText', { value: text, writable: true, configurable: true, enumerable: false });
     return ds;
   }
   function readInpcrd(text, fileName) {
