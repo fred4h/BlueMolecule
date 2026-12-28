@@ -9,32 +9,32 @@
   "downloads": {
     "missing": {
       "error": "The PDB has no entry 0XXX.",
-      "ms": 349,
+      "ms": 505,
       "ok": false
     },
     "pdb": {
       "atoms": 327,
       "bytes": 69506,
-      "ms": 285,
+      "ms": 234,
       "ok": true,
       "title": "WATER STRUCTURE OF A HYDROPHOBIC PROTEIN AT ATOMIC RESOLUTION. PENTAGON RINGS OF WATER MOLECULES IN CRYSTALS OF CRAMBIN"
     },
     "pdbAssembly": {
       "atoms": 327,
-      "ms": 51,
+      "ms": 23,
       "ok": true
     },
     "pubchem": {
       "atoms": 21,
       "cid": "2244",
       "formula": "C9H8O4",
-      "ms": 482,
+      "ms": 343,
       "ok": true
     },
     "pubchemSmiles": {
       "cid": "5234",
       "conformer": false,
-      "ms": 494,
+      "ms": 1089,
       "ok": true,
       "smiles": "[Na+].[Cl-]"
     }
@@ -59,19 +59,19 @@
     }
   ],
   "gpu": "Apple GPU",
-  "imageBytes": 49655,
+  "imageBytes": 71998,
   "maxTexture": 16384,
   "memory": {
-    "available": 3578298368,
+    "available": 15706427392,
     "jsHeapLimit": null,
-    "total": 7516192768
+    "total": 16765353984
   },
   "nativeKind": "tauri-app",
   "ok": true,
-  "openSeconds": 5.04,
-  "seconds": 10.64,
-  "startSeconds": 2.26,
-  "started": "2026-11-24T20:48:54.103Z",
-  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
-  "version": "2.6.0"
+  "openSeconds": 11.32,
+  "seconds": 15.86,
+  "startSeconds": 0.66,
+  "started": "2026-12-28T04:18:11.843Z",
+  "userAgent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+  "version": "2.8.0"
 }

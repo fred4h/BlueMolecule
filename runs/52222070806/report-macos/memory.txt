@@ -1,0 +1,7 @@
+04:22:33 149 MB | com.apple.WebKit.WebContent 108 (3) | com.apple.WebKit.Networking 40 (2)
+04:22:35 310 MB | com.apple.WebKit.WebContent 153 (4) | com.apple.WebKit.Networking 65 (3) | bluemolecule 92 (1)
+04:22:37 399 MB | com.apple.WebKit.WebContent 201 (4) | com.apple.WebKit.Networking 65 (3) | com.apple.WebKit.GPU 30 (1) | bluemolecule 101 (1)
+04:22:39 793 MB | com.apple.WebKit.WebContent 607 (4) | com.apple.WebKit.Networking 49 (3) | com.apple.WebKit.GPU 32 (1) | bluemolecule 105 (1)
+04:22:41 973 MB | com.apple.WebKit.WebContent 790 (4) | com.apple.WebKit.Networking 49 (3) | com.apple.WebKit.GPU 28 (1) | bluemolecule 104 (1)
+04:22:44 1036 MB | com.apple.WebKit.WebContent 849 (4) | com.apple.WebKit.Networking 49 (3) | com.apple.WebKit.GPU 32 (1) | bluemolecule 104 (1)
+04:22:46 972 MB | com.apple.WebKit.WebContent 794 (3) | com.apple.WebKit.Networking 39 (2) | com.apple.WebKit.GPU 32 (1) | bluemolecule 105 (1)
