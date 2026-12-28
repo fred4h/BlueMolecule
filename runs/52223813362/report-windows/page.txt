@@ -1,0 +1,8 @@
+inlined 37 scripts and 1 stylesheets
+BlueMolecule.html: 2999 KB
+BlueMolecule-2.8.0-linux.tar.gz              1095 KB
+BlueMolecule.html                            3033 KB
+total 3036
+drwxr-xr-x 1 runneradmin 197121       0 Dec 28 04:24 .
+drwxr-xr-x 1 runneradmin 197121       0 Dec 28 04:24 ..
+-rw-r--r-- 1 runneradmin 197121 3106094 Dec 28 04:24 index.html

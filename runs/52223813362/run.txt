@@ -1,0 +1,8 @@
+run 52223813362
+commit bdbe167a4b364a6f75f152aa79841f3035fd8eea
+branch main
+build result success
+url https://github.com/fred4h/BlueMolecule/actions/runs/52223813362
+report-linux: exit=0 seconds=16 peak=1116MB
+report-macos: exit=0 seconds=14 peak=884MB
+report-windows: exit=0 seconds=21 peak=677MB
