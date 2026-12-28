@@ -334,7 +334,10 @@ class Service:
                 out[pid_] = dict(base, ready=False, problem='not set up in config.json')
                 continue
             exes = [spec['exe']] + spec.get('helpers', []) if spec['kind'] == 'input' else spec['exes']
-            probe = '\n'.join(pc.get('setup', [])) + '\nfor e in ' + ' '.join(shlex.quote(e) for e in exes) + \
+            # helpers are also looked for beside a program given by its full path (ORCA's orca_mm beside orca)
+            beside = [os.path.join(os.path.dirname(spec['exe']), h) for h in spec.get('helpers', [])] \
+                if spec['kind'] == 'input' and '/' in spec['exe'] else []
+            probe = '\n'.join(pc.get('setup', [])) + '\nfor e in ' + ' '.join(shlex.quote(e) for e in exes + beside) + \
                     '; do p=$(command -v "$e") && echo "$e=$p"; done'
             try:
                 r = subprocess.run(['/bin/bash', '-c', probe], capture_output=True, text=True, timeout=60)
@@ -342,6 +345,10 @@ class Service:
             except (OSError, subprocess.TimeoutExpired) as e:
                 found, r = {}, None
                 log('program check', pid_, e)
+            for h, b in zip(spec.get('helpers', []), beside):
+                if b in found:
+                    found.setdefault(h, found[b])
+                    del found[b]
             ok = spec['exe'] in found if spec['kind'] == 'input' else bool(found)
             out[pid_] = dict(base, ready=ok, found=found,
                              problem='' if ok else 'not found after its setup lines (%s)' % ', '.join(exes[:3]))
@@ -631,10 +638,11 @@ class Service:
                 L.append(stamp.format(q(exe) + ' < ' + job['input']))
                 L.append('%s < %s > %s 2>> job.log || exit $?' % (q(exe), q(job['input']), q(job['output'])))
             else:  # ORCA is started with its full path (its parallel runs need it)
-                for argv in job.get('prep', []):   # its helpers first (orca_mm -convff …)
+                found = self.programs().get(job['program'], {}).get('found', {})
+                for argv in job.get('prep', []):   # its helpers first (orca_mm -convff …), by the path found
                     line = ' '.join(q(a) for a in argv)
                     L.append(stamp.format(line.replace('"', "'")))
-                    L.append('%s >> job.log 2>&1 || exit $?' % line)
+                    L.append('%s >> job.log 2>&1 || exit $?' % ' '.join([q(found.get(argv[0], argv[0]))] + [q(a) for a in argv[1:]]))
                 L.append('exe=$(command -v %s) || { echo "%s not found" >> job.log; exit 127; }' % (q(exe), exe))
                 L.append(stamp.format(exe + ' ' + job['input']))
                 L.append('"$exe" %s > %s 2>> job.log || exit $?' % (q(job['input']), q(job['output'])))

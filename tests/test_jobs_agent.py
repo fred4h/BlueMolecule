@@ -495,6 +495,22 @@ def run_helpers(a, tmp):
     check('site_dry.prmtop' in names and 'site_small_opt.fchk' in names, 'tleap wrote the topology: %s' % names)
     st, rs, _ = a.call('GET', '/jobs/%s/files/run.sh' % j['id'])
     check(b'export GAUSS_SCRDIR="$PWD"' in rs and b'--link0 site_small_opt.com 6 12GB' in rs and b'export FAKE_G16_ENV=yes' in rs, 'run.sh: Gaussian setup, scratch and the helpers')
+    # ORCA given by its full path, without its folder on the PATH: orca_mm is found beside it
+    d2 = os.path.join(tmp, 'abs')
+    os.makedirs(d2)
+    os.symlink(os.path.join(tmp, 'bin'), os.path.join(d2, 'bin'))
+    b = Agent(d2, a.env, {'programs': {'orca': {'setup': [], 'exe': os.path.join(tmp, 'bin', 'orca')}}})
+    b.start()
+    try:
+        st, info2, _ = b.call('GET', '/info')
+        check(info2['programs']['orca'].get('helpers') == ['orca_mm'], 'orca_mm found beside an ORCA given by its path: %s' % info2['programs']['orca'])
+        st, j, _ = b.call('POST', '/jobs', {'program': 'orca', 'name': 'abs', 'input': {'name': 's.inp', 'text': '! QMMM\n'}, 'files': ['s.prmtop'],
+                                             'prep': ['orca_mm -convff -AMBER s.prmtop']})
+        upload_and_start(b, j['id'], {'s.prmtop': '%VERSION\n'})
+        q = b.wait_state(j['id'], ('done', 'failed'))
+        check(q['state'] == 'done' and 's.ORCAFF.prms' in [f['name'] for f in q.get('files', [])], 'and run by that path: %s %s' % (q['state'], q.get('message')))
+    finally:
+        b.stop()
     # a helper that fails stops the job
     st, j, _ = a.call('POST', '/jobs', {'program': 'amber', 'name': 'bad bonds', 'files': ['t.in', 'b.txt'], 'commands': 'bm-leap-bonds t.in b.txt'})
     upload_and_start(a, j['id'], {'t.in': 'source leaprc.protein.ff14SB\nquit\n', 'b.txt': 'bond mol.1.SG mol.2.SG\n'})
